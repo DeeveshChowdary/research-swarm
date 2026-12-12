@@ -372,6 +372,7 @@ class Store:
         )
         started, ended = None, None
         calls = failures = tokens = retries = 0
+        intervals, providers, models = [], set(), set()
         for row in rows:
             event = row["event"]
             if event == "run_running":
@@ -385,7 +386,17 @@ class Store:
                     calls += 1
                     failures += body["status"] != "passed"
                     tokens += body.get("usage", {}).get("total_tokens", 0)
+                    if body["status"] == "passed" and body.get("observed"):
+                        providers.add(body["provider"])
+                        models.add(body["model"])
+                        if "started_at" in body and "ended_at" in body and body["ended_at"] > body["started_at"]:
+                            intervals.extend(((body["started_at"], 1), (body["ended_at"], -1)))
                 elif body["attempt"] > 1:
                     retries += 1
+        peak = active = 0
+        for _, delta in sorted(intervals):
+            active += delta
+            peak = max(peak, active)
         return {"calls": calls, "failed_calls": failures, "reported_tokens": tokens, "retries": retries,
+                "peak_verified_api_concurrency": peak, "providers": sorted(providers), "models": sorted(models),
                 "elapsed_seconds": round(ended - started, 2) if started is not None and ended is not None else None}

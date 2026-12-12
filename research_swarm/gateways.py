@@ -116,6 +116,44 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
+class ProviderHTTPError(SwarmError):
+    def __init__(self, status, stage, category, safe_code=None):
+        super().__init__(f"Gateway {stage} returned HTTP {status} ({category})")
+        self.diagnostic = {"http_status": status, "stage": stage, "category": category, "code": safe_code}
+
+
+ERROR_CODES = {
+    "model_permission_blocked_org": "organization_model_permission",
+    "model_permission_blocked_project": "project_model_permission",
+    "model_terms_required": "model_terms_required",
+    "model_not_found": "model_not_found",
+    "model_decommissioned": "model_retired",
+    "unsupported_country_region_territory": "region_restriction",
+    "invalid_api_key": "credential_rejected",
+    "blocked_api_access": "account_api_access_blocked",
+    "permission_denied": "api_permission",
+    "insufficient_quota": "quota_exhausted",
+}
+
+
+def provider_error(exc, stage):
+    # Retain only recognized, non-secret codes. Never preserve response text,
+    # upstream messages, request IDs, or request headers.
+    code = None
+    try:
+        payload = json.loads(exc.read(8192))
+        err = payload.get("error") if isinstance(payload, dict) else None
+        value = err.get("code") if isinstance(err, dict) else None
+        if isinstance(value, str) and value in ERROR_CODES:
+            code = value
+    except (ValueError, OSError, RecursionError):
+        pass
+    fallback = {401: "credential_rejected", 402: "free_access_or_quota_denied",
+                403: "access_denied_unspecified", 404: "endpoint_or_model_unavailable",
+                429: "rate_limited"}.get(exc.code, "upstream_error")
+    return ProviderHTTPError(exc.code, stage, ERROR_CODES.get(code, fallback), code)
+
+
 class Gateway:
     def __init__(self, settings: dict, *, token: str | None = None, catalog: bool = False):
         self.settings = settings
@@ -140,6 +178,8 @@ class Gateway:
                 return json.loads(raw), response.headers
         except HTTPError:
             raise
+        except TimeoutError as exc:
+            raise Unavailable("Gateway request timed out") from exc
         except (URLError, OSError) as exc:
             raise Unavailable("Gateway connection failed") from exc
         except (ValueError, UnicodeError) as exc:
@@ -149,8 +189,8 @@ class Gateway:
         try:
             body, _ = self._request("/models")
         except HTTPError as exc:
-            exc.close()
-            raise SwarmError(f"Gateway catalog returned HTTP {exc.code}") from exc
+            with exc:
+                raise provider_error(exc, "catalog") from exc
         require(isinstance(body, dict) and isinstance(body.get("data"), list), "Invalid gateway catalog")
         entries = {}
         for item in body["data"]:
@@ -177,6 +217,7 @@ class Gateway:
         require_remote_target(worker["provider"], worker["model"], worker["route"])
         expected = assignment(worker)
         details = {**expected, "observed": None, "status": "failed", "quota": {}}
+        start = None
         try:
             if worker["route"] not in self.checked_routes:
                 row = self.catalog().get(worker.get("catalog_id", worker["route"]))
@@ -184,6 +225,7 @@ class Gateway:
                 require(not self.catalog_price_conflict(row), "Gateway catalog reports an incompatible price")
                 self.checked_routes.add(worker["route"])
             try:
+                start = time.time()
                 result, headers = self._request(
                     self.route(worker), {**body, "model": worker["route"], "stream": False},
                     {"Cache-Control": "no-cache, no-store", **self.request_headers()},
@@ -193,11 +235,12 @@ class Gateway:
                     details["quota"] = self.quota(exc.headers)
                     if self.settings["kind"] == "managed" and exc.code == 429:
                         details["quota"].setdefault("retry_after", 60)
-                    details["http_status"] = exc.code
+                    diagnostic = provider_error(exc, "inference")
+                    details.update(diagnostic.diagnostic)
                     if exc.code in (408, 429, 500, 502, 503, 504, 529):
                         details["status"] = "unavailable"
                         raise Unavailable(f"Gateway returned HTTP {exc.code}") from exc
-                    raise SwarmError(f"Gateway returned HTTP {exc.code}") from exc
+                    raise diagnostic from exc
             details["quota"] = self.quota(headers)
             require(isinstance(result, dict), "Invalid chat response")
             observed = self.provenance(worker, result, headers)
@@ -221,8 +264,12 @@ class Gateway:
             raise
         except SwarmError as exc:
             details["error"] = str(exc)
+            if isinstance(exc, ProviderHTTPError):
+                details.update(exc.diagnostic)
             raise
         finally:
+            if start is not None:
+                details.update(started_at=start, ended_at=time.time())
             audit(details)
 
     def admission_error(self) -> str:
@@ -295,13 +342,25 @@ class AIHorde(Gateway):
         super().__init__(settings, token="unused")
 
     def _request(self, resource, body=None, headers=None):
+        timeout = 90
         if body is not None:
+            from . import algorithm_trial
             from .remote_trial import PUBLIC_PROMPTS
 
-            require(body.get("messages") in PUBLIC_PROMPTS, "AI Horde anonymous requests accept fixed public prompts only")
-            require(body.keys() <= {"messages", "max_tokens", "temperature", "model", "stream"}
-                    and body.get("max_tokens") == 32, "Invalid anonymous trial request")
-        return self._http(resource, body, {}, timeout=90)
+            messages = body.get("messages")
+            prompt = messages[0].get("content") if isinstance(messages, list) and len(messages) == 1 and (
+                isinstance(messages[0], dict) and messages[0].keys() == {"role", "content"}
+                and messages[0]["role"] == "user") else None
+            algorithm = algorithm_trial.is_public_prompt(prompt)
+            if prompt in (algorithm_trial.BENCHMARK, algorithm_trial.TOOL_PROMPT):
+                timeout = 30
+            require(messages in PUBLIC_PROMPTS or algorithm, "AI Horde anonymous requests accept fixed public prompts only")
+            require(body.keys() <= {"messages", "max_tokens", "temperature", "model", "stream", "tools"}
+                    and (body.get("max_tokens") in (768, 1400) if algorithm else body.get("max_tokens") == 32)
+                    and ("tools" not in body or (prompt == algorithm_trial.TOOL_PROMPT
+                                                 and body["tools"] == [algorithm_trial.TOOL])),
+                    "Invalid anonymous trial request")
+        return self._http(resource, body, {}, timeout=timeout)
 
     def advertised(self, worker, row):
         return row.get("owned_by") == "aihorde" and super().advertised(worker, row)

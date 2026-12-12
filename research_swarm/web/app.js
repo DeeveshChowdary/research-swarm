@@ -187,13 +187,17 @@ function renderDetail(force = false) {
     "aria-labelledby": "tab-" + store.tab, tabindex: "0"});
   if (run.error) panel.append(notice(run.error, "error"));
   if (run.metrics?.calls) {
-    const {calls, failed_calls, reported_tokens, retries, elapsed_seconds} = run.metrics;
+    const {calls, failed_calls, reported_tokens, retries, elapsed_seconds, peak_verified_api_concurrency, providers, models} = run.metrics;
     const completed = run.verified ? run.tasks.filter((task) => task.status === "passed").length : 0;
     const duration = elapsed_seconds !== null ? " · " + elapsed_seconds + " s" : "";
     const throughput = completed && elapsed_seconds > 0
       ? " · " + (60 * completed / elapsed_seconds).toFixed(1) + " verified tasks/min" : "";
     panel.append(node("p", {class: "subtle"}, calls + " API calls · " + failed_calls + " failed calls · " +
       retries + " retries/revisions · " + reported_tokens + " reported tokens" + duration + throughput));
+    if (peak_verified_api_concurrency) {
+      panel.append(node("p", {class: "subtle"}, peak_verified_api_concurrency + " peak overlapping verified API calls · " +
+        providers.length + " providers · " + models.length + " models"));
+    }
   }
   if (run.operation_error && run.operation_error.error !== run.error && run.operation_error.action !== "replay") {
     panel.append(notice(run.operation_error.error, "error"));
@@ -476,6 +480,8 @@ function verificationView(run) {
     evidence ? node("p", {class: "notice"},
       "Evidence decision · " + evidence.status + " · " +
         (evidence.scope === "operator-checks" ? "Operator checks only. Research claims remain unverified." : "Declared scientific contracts."),
+      evidence.assurance && evidence.assurance !== "none" ?
+        " " + evidence.tests_passed.toLocaleString() + " checks passed · " + evidence.assurance + " assurance." : null,
       " ", node("a", {href: "#verification/" + evidence.id}, "View evidence and counterexamples")) :
       node("p", {class: "notice"}, "Historical operator check receipt. Scientific evidence was not assessed."),
     node("div", {class: "section-heading replay-row"}, node("h2", {}, "Verification result"),
@@ -523,7 +529,7 @@ async function loadPool() {
     modelStatus();
     if (store.page === "pool") {
       renderPool();
-      if (store.onboarding.scanning.length || store.onboarding.trial.state === "benchmarking") watchHostedTrial();
+      if (onboardingBusy(store.onboarding)) watchHostedTrial();
     }
   } catch (error) {
     fail($("page-error"), error.message);
@@ -535,6 +541,7 @@ function onboardingSection() {
   if (!data) return null;
   const {capacity, providers: observed} = data.managed;
   const liveTrial = data.trial;
+  const codingTrial = data.algorithm_experiment || {};
   const readyPublic = Object.values(observed).flatMap((provider) =>
     provider.routes.filter((route) => route.status === "ready" && route.capabilities.includes("math")));
   function providerRow(row) {
@@ -568,12 +575,19 @@ function onboardingSection() {
         ? "Provider API information" : "Signup / API keys") : null,
       row.source ? node("a", {href: row.source, target: "_blank", rel: "noopener noreferrer"}, "Free-tier terms") : null,
       snapshot?.error ? notice(snapshot.error, "error") : null,
+      snapshot?.diagnostic ? node("p", {class: "subtle"},
+        "Provider excluded from scheduling · " + snapshot.diagnostic.stage + " · " +
+        snapshot.diagnostic.category.replaceAll("_", " ")) : null,
       snapshot?.routes.length ? node("details", {class: "record"},
         node("summary", {}, snapshot.routes.length + " discovered routes"),
         snapshot.routes.map((route) => node("div", {class: "model-entry"},
           node("div", {class: "row"}, node("code", {}, route.model), badge(route.status),
             route.capabilities.length ? node("span", {class: "subtle"}, route.capabilities.join(", ")) : null),
-          route.benchmark ? Object.values(route.benchmark.errors).map((error) => node("p", {}, error)) : null))) : null,
+          route.benchmark ? Object.values(route.benchmark.errors).map((error) => node("p", {}, error)) : null,
+          route.algorithm_benchmark ? node("div", {class: "row"},
+            Object.entries(route.algorithm_benchmark.checks).map(([name, passed]) =>
+              badge(passed ? "passed" : "failed", name.replaceAll("_", " ") + (passed ? " passed" : " unverified")))) : null,
+          route.algorithm_benchmark ? Object.values(route.algorithm_benchmark.errors).map((error) => node("p", {}, error)) : null))) : null,
       keyForm);
   }
   const accountRows = data.providers.filter((row) => row.action === "connect" || row.action === "register");
@@ -594,6 +608,12 @@ function onboardingSection() {
         {disabled: liveTrial.state === "benchmarking" || readyPublic.length < 2})),
     liveTrial.state === "queued" ? node("a", {href: "#run/" + liveTrial.id}, "Open hosted trial") : null,
     liveTrial.error ? notice(liveTrial.error, "error") : null,
+    data.algorithm_experiment ? node("div", {class: "row"},
+      button("Benchmark coding and tools", "algorithm-benchmark", "neutral", {disabled: codingTrial.state === "benchmarking"}),
+      button("Run algorithm experiment", "algorithm-trial", "primary", {disabled: codingTrial.state === "benchmarking"})) : null,
+    codingTrial.state === "benchmarking" ? notice("Checking reachable coding and tool routes…") : null,
+    codingTrial.state === "queued" ? node("a", {href: "#run/" + codingTrial.id}, "Open algorithm experiment") : null,
+    codingTrial.error ? notice(codingTrial.error, "error") : null,
     node("div", {class: "provider-grid"}, data.providers.filter((row) => row.action === "keyless").map(providerRow)),
     heading("Accounts and API keys"),
     node("p", {}, "Provider keys stay in this dashboard process until restart. Connecting checks the account, benchmarks " +
@@ -924,15 +944,20 @@ $("pool-content").addEventListener("click", async (event) => {
     store.draft.push({id: "", route: store.pool.gateway.routes[0], capabilities: [], priority: 0, enabled: true});
     renderPool();
     $("worker-form").querySelector(".worker-fields:last-child [name=id]").focus();
-  } else if (action === "check-keyless" || action === "hosted-trial") {
+  } else if (action === "check-keyless" || action === "hosted-trial" || action.startsWith("algorithm-")) {
     control.disabled = true;
     try {
       if (action === "check-keyless") {
         store.onboarding = await api("/onboarding/check", "POST", {});
         renderPool();
         watchHostedTrial();
-      } else {
+      } else if (action === "hosted-trial") {
         store.onboarding.trial = await api("/onboarding/trial", "POST", {workers: Number($("trial-limit").value)});
+        renderPool();
+        watchHostedTrial();
+      } else {
+        store.onboarding.algorithm_experiment = await api("/onboarding/" + action, "POST",
+          {workers: Number($("trial-limit").value)});
         renderPool();
         watchHostedTrial();
       }
@@ -961,6 +986,10 @@ $("pool-content").addEventListener("click", async (event) => {
     }
   }
 });
+function onboardingBusy(state) {
+  return state.scanning.length || state.trial.state === "benchmarking" || state.algorithm_experiment?.state === "benchmarking";
+}
+
 async function watchHostedTrial() {
   if (store.page !== "pool" || store.watchingPool) return;
   store.watchingPool = true;
@@ -968,7 +997,7 @@ async function watchHostedTrial() {
     [store.onboarding, store.pool] = await Promise.all([api("/onboarding"), api("/pool")]);
     modelStatus();
     if (!document.activeElement.closest(".provider-key-form, .credential-form")) renderPool();
-    if (store.onboarding.scanning.length || store.onboarding.trial.state === "benchmarking")
+    if (onboardingBusy(store.onboarding))
       setTimeout(watchHostedTrial, 1800);
   } catch (error) {
     renderPool(error.message, "error");

@@ -6,9 +6,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Callable
 
-from . import demo, experiment, managed, objectives, remote_trial
+from . import algorithm_trial, demo, experiment, managed, objectives, remote_trial
 from .config import capabilities
-from .gateways import gateway_token
+from .gateways import adapter, gateway_token
 from .model import SwarmError, Unavailable, canonical, files, require
 from .runtime import Docker, _process, capture_files, unchanged, workspace, write_files
 from .supervisors import generate
@@ -41,6 +41,8 @@ class Agents:
 
     def plan(self, label: str, spec: dict, revision: dict | None = None) -> dict:
         if label not in self.config["supervisors"]:
+            if algorithm_trial.matches(spec):
+                return algorithm_trial.plan(spec)
             if experiment.is_trial(spec):
                 return experiment.plan(spec)
             if remote_trial.matches(spec):
@@ -65,7 +67,7 @@ class Agents:
 
     def review(self, label: str, stage: str, spec: dict, value: dict) -> dict:
         if label not in self.config["supervisors"]:
-            if experiment.is_trial(spec) or remote_trial.matches(spec):
+            if experiment.is_trial(spec) or remote_trial.matches(spec) or algorithm_trial.matches(spec):
                 approved = stage == "plan" or value["verification"]["passed"]
                 return {"approve": approved, "reason": "Checked each independent solution against the trial contract."}
             if objectives.matches(spec):
@@ -100,7 +102,11 @@ class Agents:
         }
         if "gateway" in agent:
             gateway = self.config["gateways"][agent["gateway"]]
-            if gateway["kind"] == "aihorde" or (gateway["kind"] == "managed" and remote_trial.matches(spec)):
+            if algorithm_trial.matches(spec):
+                value = algorithm_trial.produce(adapter(gateway), agent, task, lambda call: audit("gateway_call", call),
+                                                feedback=feedback)
+                write_files(root, {task["outputs"][0]: value})
+            elif gateway["kind"] == "aihorde" or (gateway["kind"] == "managed" and remote_trial.matches(spec)):
                 require(remote_trial.matches(spec) and len(task["outputs"]) == 1, "AI Horde trial instructions are fixed")
                 prompt = remote_trial.REVISION if feedback or task.get("revision") else remote_trial.TASK
                 value = remote_trial.answer(agent, prompt, lambda call: audit("gateway_call", call), gateway=gateway)

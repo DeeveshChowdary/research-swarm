@@ -49,6 +49,8 @@ def main(argv: list[str] | None = None) -> int:
     trial.add_argument("--allow-paid", action="store_true", help="Opt in to native supervisor execution")
     keyless = commands.add_parser("remote-trial", help="Benchmark and verify actual hosted, anonymous AI Horde models")
     keyless.add_argument("--workers", type=int, choices=remote_trial.LIMITS, default=10)
+    algorithm = commands.add_parser("algorithm-trial", help="Run a verified coding trial with previously benchmarked anonymous APIs")
+    algorithm.add_argument("--workers", type=int, choices=remote_trial.LIMITS, default=10)
 
     from .verification.cli import add_parser as add_verify_parser, run as run_verify
 
@@ -77,7 +79,20 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         store = Store(args.state_dir)
         swarm = Orchestrator(store)
-        if args.command == "remote-trial":
+        if args.command == "algorithm-trial":
+            from . import algorithm_trial, managed, provider_pool
+            from .model import require
+
+            providers = {"aihorde": remote_trial.GATEWAY, **{
+                name: managed.settings(name) for name, policy in managed.SERVICES.items() if policy.get("anonymous")
+            }}
+            raw = provider_pool.algorithm_configuration(store, providers, args.workers)
+            require(len(raw["gateways"]) >= 2, "Benchmark two reachable anonymous providers in the dashboard first")
+            run_id = swarm.start(algorithm_trial.spec(raw["workers"]), raw, fixture=True)
+            print(canonical({"run": run_id, "event": "run_created"}), file=sys.stderr, flush=True)
+            swarm.resume(run_id)
+            print(canonical(swarm.status(run_id)))
+        elif args.command == "remote-trial":
             spec, raw = remote_trial.prepare(store, args.workers)
             run_id = swarm.start(spec, raw, fixture=True)
             print(canonical({"run": run_id, "event": "run_created"}), file=sys.stderr, flush=True)

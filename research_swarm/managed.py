@@ -4,7 +4,7 @@ import re
 import time
 from urllib.error import HTTPError
 
-from .gateways import Gateway, credential_version, exact_id, price_conflict
+from .gateways import Gateway, credential_version, exact_id, price_conflict, provider_error
 from .inference import require_remote_target
 from .model import SwarmError, digest, require
 
@@ -124,8 +124,8 @@ class Managed(Gateway):
             try:
                 body, _ = self._request("/models")
             except HTTPError as exc:
-                exc.close()
-                raise SwarmError(f"Gateway catalog returned HTTP {exc.code}") from exc
+                with exc:
+                    raise provider_error(exc, "catalog") from exc
             finally:
                 self.base = base
             require(isinstance(body, list), "Invalid Pollinations Classic catalog")
@@ -140,8 +140,8 @@ class Managed(Gateway):
             try:
                 body, _ = self._request("/models/search?task=Text%20Generation&per_page=100")
             except HTTPError as exc:
-                exc.close()
-                raise SwarmError(f"Gateway catalog returned HTTP {exc.code}") from exc
+                with exc:
+                    raise provider_error(exc, "catalog") from exc
             finally:
                 self.base = url + "/v1"
             rows = body.get("result") if isinstance(body, dict) else None

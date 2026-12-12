@@ -7,7 +7,7 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
-from . import experiment, remote_trial
+from . import algorithm_trial, experiment, remote_trial
 from .agents import Agents
 from .config import capabilities, load_config
 from .gateways import identity
@@ -81,7 +81,8 @@ class Orchestrator:
         config["verification_protocol"] = 1
         require(not config["omniroute"], "Legacy OmniRoute combos are not safe for exact attribution. Migrate to gateways.")
         if any(gateway["kind"] == "aihorde" for gateway in config["gateways"].values()):
-            require(remote_trial.matches(spec) and not config["supervisors"] and not spec["checks"],
+            require((remote_trial.matches(spec) or algorithm_trial.matches(spec))
+                    and not config["supervisors"] and not spec["checks"],
                     "Anonymous AI Horde is reserved for the fixed public data trial")
         for agent in config["supervisors"].values():
             if "image" in agent:
@@ -314,7 +315,8 @@ class Orchestrator:
                     prior_failures = [attempt for attempt in attempts if attempt["status"] in ("failed", "unavailable")]
                     cutoff = revision["attempt_cutoffs"][task_id] if revision else 0
                     failures = [attempt for attempt in prior_failures if attempt["number"] > cutoff]
-                    if len(failures) >= task.get("max_attempts", 3):
+                    budget = task.get("max_attempts", 3) + int(bool(revision) and algorithm_trial.matches(spec))
+                    if len(failures) >= budget:
                         exhausted.append(task_id)
                         continue
                     reservation = None

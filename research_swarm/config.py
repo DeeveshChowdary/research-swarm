@@ -138,13 +138,13 @@ def load_config(raw: dict, *, fixture: bool, allow_paid: bool) -> dict:
             if kind == "omniroute":
                 require(route == f"{provider}/{worker['model']}", "OmniRoute expects a provider-qualified model ID")
             if kind == "aihorde":
-                require(fixture and provider == "aihorde" and route == worker["model"] and caps == ["math"]
+                require(fixture and provider == "aihorde" and route == worker["model"] and caps in (["math"], ["coding"])
                         and worker.get("provider_concurrency", 1) == 1, "AI Horde supports the public fixed math trial")
             if kind == "managed":
                 from .managed import CAPABILITIES, worker_for
 
                 expected = worker_for(worker["gateway"], worker["route"], caps)
-                require(worker == expected and set(caps) <= set(CAPABILITIES),
+                require(worker == expected and set(caps) <= (set(CAPABILITIES) | {"coding"}),
                         "Managed worker assignments and limits are fixed")
             for key, maximum in (("context_limit", 10000000), ("rpm", 100000), ("rpd", 10000000),
                                  ("provider_rpm", 100000), ("provider_rpd", 10000000)):

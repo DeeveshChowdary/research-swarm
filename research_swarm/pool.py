@@ -147,6 +147,11 @@ class ModelPool:
                     else:
                         passed = all(probe["checks"].values())
                     status = "ready" if passed else "benchmark-failed"
+                if worker["capabilities"] == ["coding"] and self.config["gateways"][name]["kind"] in ("managed", "aihorde"):
+                    from . import algorithm_trial
+
+                    probe = algorithm_trial.measured(self.store, worker, self.config["gateways"][name], records=measurements)
+                    status = "ready" if algorithm_trial.ready(probe) else "benchmark-failed"
                 if full:
                     status = "cooldown"
             successes, attempts, last_unavailable = reliability.get(worker["id"], (0, 0, 0))

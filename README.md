@@ -22,6 +22,8 @@ The server listens only on the loopback address. Use `serve --port PORT` to choo
 
 ## Correctness and scientific verification
 
+The dashboard's **Run algorithm experiment** compares code written by independently benchmarked remote models. It verifies the implementations, generated tests and counterexamples and records the number of overlapping attributed API calls. [Algorithm experiment and replay](docs/algorithm-experiment.md)
+
 `python3 -m research_swarm verify demo` runs a worker, an independent challenger, deterministic validators and an evidence-based supervisor on two competing algorithm implementations, one with a subtle injected bug. `verify suite` runs the adversarial benchmark and `verify mutation` the mutation analysis. New swarm runs record an evidence decision before publication. Add `scientific_checks` to require code or scientific contracts beyond the operator's command checks. Results and counterexamples appear on the dashboard's **Verification** page. A model's approval never makes work verified. [Verification setup and scope](docs/verification.md#integrated-swarm-runs)
 
 ## Run the CLI demo

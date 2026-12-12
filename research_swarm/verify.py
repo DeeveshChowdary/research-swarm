@@ -6,7 +6,7 @@ import math
 import platform
 from pathlib import Path
 
-from . import demo, objectives, remote_trial
+from . import algorithm_trial, demo, objectives, remote_trial
 from .model import SwarmError, digest, finite_number, require
 from .runtime import Docker, host_demo, unchanged, workspace
 
@@ -41,7 +41,10 @@ def verify(
                        and {check["output"] for check in spec.get("scientific_checks", [])
                             if check["kind"] == "artifact" and check["artifact_kind"] == "identity"} == outputs.keys()
                        and len(spec["scientific_checks"]) == len(outputs))
-        require(bundled or documents or public_data, "Host execution requires trusted bundled checks and fixed data inputs")
+        algorithms = (algorithm_trial.matches(spec) and not spec["checks"]
+                      and {check["output"] for check in spec.get("scientific_checks", [])
+                           if check["kind"] == "bounded_algorithm"} == outputs.keys())
+        require(bundled or documents or public_data or algorithms, "Host execution requires trusted bundled checks and fixed data inputs")
     input_files = {**spec["inputs"], **spec["verification_inputs"]}
     contents = {**input_files, **outputs}
     checks = []

@@ -25,7 +25,7 @@ TRUSTED_FIELDS = {
 
 
 def contract_name(check: dict) -> str:
-    if check["kind"] == "code":
+    if check["kind"] in ("code", "bounded_algorithm"):
         return "code_correctness"
     if check["artifact_kind"] == "reproduction":
         return "experimental_reproducibility"
@@ -37,13 +37,20 @@ def validate_checks(checks, outputs: list[str], public: dict, private: dict) -> 
     ids = set()
     for check in checks:
         object_fields(check, {"id", "kind", "output"},
-                      {"function", "oracle", "arguments", "examples", "exhaustive", "artifact_kind", "trusted", "support"},
+                      {"function", "oracle", "arguments", "examples", "exhaustive", "artifact_kind", "trusted", "support",
+                       "problem"},
                       "scientific check")
         name = identifier(check["id"], "scientific check ID")
         require(name not in ids, f"Duplicate scientific check: {name}")
         ids.add(name)
         require(artifact_path(check["output"]) in outputs, f"Scientific check {name} must target a declared output")
-        if check["kind"] == "code":
+        if check["kind"] == "bounded_algorithm":
+            from ..algorithm_trial import PROBLEMS
+
+            object_fields(check, {"id", "kind", "output", "problem"}, set(), "bounded algorithm check")
+            require(check["problem"] in PROBLEMS and check["output"].endswith(".json"),
+                    "Bounded algorithm checks require a known puzzle and a JSON output")
+        elif check["kind"] == "code":
             object_fields(check, {"id", "kind", "output", "function", "oracle", "arguments"},
                           {"examples", "exhaustive", "support"}, "scientific code check")
             require(check["output"].endswith(".py") and "/" not in check["output"], "Code contract needs a top-level Python output")
@@ -201,6 +208,11 @@ def operator_report(receipt: dict, container: bool) -> dict:
 def assess(spec, outputs, receipt, sandbox, challenges, *, round_number=0) -> list[dict]:
     reports = [operator_report(receipt, sandbox.isolation == "container")] if receipt["checks"] else []
     for check in spec.get("scientific_checks", []):
+        if check["kind"] == "bounded_algorithm":
+            from .algorithm_check import assess as assess_algorithm
+
+            reports.append(assess_algorithm(check["problem"], check["id"], outputs[check["output"]]))
+            continue
         if check["kind"] == "artifact":
             reports.append(artifact_report(check, spec, outputs[check["output"]], sandbox))
             continue

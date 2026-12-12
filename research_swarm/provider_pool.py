@@ -4,8 +4,8 @@ import time
 from collections import Counter
 from contextlib import closing
 
-from . import managed, remote_trial
-from .gateways import adapter, credential_version
+from . import algorithm_trial, managed, remote_trial
+from .gateways import ProviderHTTPError, adapter, credential_version
 from .model import SwarmError
 from .pool import PROBE_TTL, scope
 from .runtime import worker_capacity
@@ -28,6 +28,7 @@ def scan(root, name, settings, *, force=False):
         except (SwarmError, OSError) as exc:
             store.save_setting("managed:" + name, {"checked": time.time(), "connected": False, "models": [],
                                                     "workers": [], "error": str(exc),
+                                                    "diagnostic": exc.diagnostic if isinstance(exc, ProviderHTTPError) else None,
                                                     "credential_version": credential_version(settings)})
 
 
@@ -69,6 +70,50 @@ def canonical_model(model):
                "meta-llama/llama-3.3-70b-instruct": "llama-3.3-70b-instruct",
                "llama-3.3-70b-versatile": "llama-3.3-70b-instruct"}
     return aliases.get(plain.casefold(), plain.casefold())
+
+
+def algorithm_candidates(store, settings, *, eligible=False):
+    measured = store.benchmarks()
+    for name, config in settings.items():
+        snapshot_row = snapshot(store, name, config)
+        if not snapshot_row.get("connected"):
+            continue
+        workers = []
+        for worker in snapshot_row["workers"]:
+            if not store.available_model_slots(worker):
+                continue
+            probe = algorithm_trial.measured(store, worker, config, records=measured)
+            if eligible and not algorithm_trial.ready(probe):
+                continue
+            previous = measured.get(scope(worker, config), {}).get("checks", {})
+            if not eligible and not any(previous.values()) and not probe:
+                continue
+            workers.append((worker, sum(previous.values())))
+        ordered = sorted(workers, key=lambda entry: -entry[1])
+        if ordered:
+            yield name, config, [worker for worker, _ in ordered]
+
+
+def algorithm_configuration(store, settings, limit=10):
+    groups = list(algorithm_candidates(store, settings, eligible=True))
+    selected = []
+    seen = set()
+    # Round robin across providers first, expanding model diversity only after
+    # the independent provider quotas are represented.
+    for i in range(max((len(group[2]) for group in groups), default=0)):
+        for _, _, workers in groups:
+            if i < len(workers):
+                worker = workers[i]
+                name = canonical_model(worker["model"])
+                if name not in seen:
+                    seen.add(name)
+                    selected.append({**worker, "capabilities": ["coding"]})
+                    if len(selected) == min(16, limit):
+                        break
+        if len(selected) == min(16, limit):
+            break
+    return {"inference_mode": "remote_only", "workers": selected, "parallelism": limit, "cross_gateway_failover": True,
+            "gateways": {worker["gateway"]: settings[worker["gateway"]] for worker in selected}}
 
 
 def capacity(store, ready):
@@ -118,12 +163,13 @@ def measured_view(store, settings, extra=()):
                 if status == "ready":
                     ready.append(worker)
             row = {"model": worker["model"], "route": worker["route"], "provider": name, "gateway": name, "status": status,
-                   "benchmark": probe, "quota": store.model_quota(worker), "capabilities": caps}
+                   "benchmark": probe, "quota": store.model_quota(worker), "capabilities": caps,
+                   "algorithm_benchmark": algorithm_trial.measured(store, worker, config, records=measured)}
             routes.append(row)
             if status in ("ready", "quota-or-slot-limited"):
                 models.setdefault(canonical_model(worker["model"]), []).append(row)
         providers[name] = {"connected": item.get("connected"), "checked": item.get("checked"),
-                           "error": item.get("error"), "models": claimed, "routes": routes,
+                           "error": item.get("error"), "diagnostic": item.get("diagnostic"), "models": claimed, "routes": routes,
                            "ready": sum(row["status"] == "ready" for row in routes)}
     return {"providers": providers, "models": models,
             "capacity": {**capacity(store, ready), "verified_models": len(models)}}

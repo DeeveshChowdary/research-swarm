@@ -14,7 +14,7 @@ from importlib.resources import files
 from pathlib import Path, PurePosixPath
 from urllib.parse import parse_qs, urlsplit
 
-from . import demo, managed, objectives, provider_pool, remote_trial
+from . import algorithm_trial, demo, managed, objectives, provider_pool, remote_trial
 from .config import load_config
 from .gateways import credential_version, gateway_token, set_gateway_token
 from .inference import MODE
@@ -110,6 +110,7 @@ class Dashboard:
         self.pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix="swarm-job")
         self.onboarding_pool = ThreadPoolExecutor(max_workers=6, thread_name_prefix="swarm-onboarding")
         self.trial = {}
+        self.algorithm_experiment = {}
         self.managed = {"aihorde": remote_trial.GATEWAY, **{
             name: managed.settings(name) for name, policy in managed.SERVICES.items() if policy.get("anonymous")
         }}
@@ -144,12 +145,14 @@ class Dashboard:
         settings = (self.config or {}).get("gateways", {})
         with self.lock:
             trial = self.trial.copy()
+            algorithm_experiment = self.algorithm_experiment.copy()
             configured = self.managed.copy()
             scanning = sorted(self.scanning)
         observed = provider_pool.measured_view(store, configured, self._configured_ready_workers(store))
         return {
             "inference_mode": MODE, "limits": remote_trial.LIMITS, "host_capacity": worker_capacity(100),
             "providers": provider_rows, "managed": observed, "trial": trial, "scanning": scanning,
+            "algorithm_experiment": algorithm_experiment,
             "gateways": {name: {"kind": row["kind"], "credential_present": bool(gateway_token(row))}
                          for name, row in settings.items()},
             "connected_keys": [name for name, setup in configured.items() if credential_version(setup)],
@@ -231,6 +234,54 @@ class Dashboard:
             result = {"state": "failed", "error": "Public trial preparation failed"}
         with self.lock:
             self.trial = result
+
+    def start_algorithm_experiment(self, body, *, run=True):
+        object_fields(body, set(), {"workers"}, "algorithm experiment")
+        limit = body.get("workers", 10)
+        require(type(limit) is int and limit in remote_trial.LIMITS, "Choose 10, 25, 50 or 100 workers")
+        with self.lock:
+            if self.algorithm_experiment.get("state") == "benchmarking":
+                raise APIError(409, "An algorithm benchmark is already in progress")
+            self.algorithm_experiment = {"state": "benchmarking"}
+            config = self.managed.copy()
+            self.onboarding_pool.submit(self._algorithm_experiment, config, limit, run)
+        return {"state": "benchmarking"}
+
+    def _algorithm_experiment(self, settings, limit, run):
+        def measure(group):
+            _, gateway, workers = group
+            with closing(Store(self.root)) as store:
+                algorithm_trial.benchmark(store, gateway, workers[:3] if run else workers)
+
+        try:
+            with closing(Store(self.root)) as store:
+                config = provider_pool.algorithm_configuration(store, settings, limit)
+                groups = list(provider_pool.algorithm_candidates(store, settings))
+                if run and len(config["gateways"]) >= 2:
+                    # A previously qualified keyless pool must not starve newly
+                    # connected accounts of their first coding probe.
+                    groups = [group for group in groups
+                              if "key_env" in group[1] and group[0] not in config["gateways"]]
+                if groups:
+                    with ThreadPoolExecutor(max_workers=max(1, min(len(groups), 10))) as workers:
+                        list(workers.map(measure, groups))
+                    config = provider_pool.algorithm_configuration(store, settings, limit)
+                if run:
+                    require(len(config["gateways"]) >= 2,
+                            "Fewer than two free providers have available coding-qualified routes")
+                    spec = algorithm_trial.spec(config["workers"])
+                    run_id = Orchestrator(store).start(spec, config, fixture=True)
+                    self._queue(run_id, "execute")
+                    outcome = {"state": "queued", "id": run_id}
+                else:
+                    outcome = {"state": "benchmarked"}
+        except (SwarmError, OSError, ValueError) as exc:
+            outcome = {"state": "failed", "error": str(exc)}
+        except Exception:
+            LOG.exception("Algorithm experiment preparation failed")
+            outcome = {"state": "failed", "error": "Algorithm experiment preparation failed"}
+        with self.lock:
+            self.algorithm_experiment = outcome
 
     def _live_config(self, store: Store) -> dict:
         require(self.config is not None, "Start the dashboard with --config to connect live providers")
@@ -594,6 +645,8 @@ def make_server(dashboard: Dashboard, port: int) -> ThreadingHTTPServer:
                     self._json(200, dashboard.onboarding(store))
                 elif self.command == "POST" and path == "/api/onboarding/trial":
                     self._json(202, dashboard.start_public_trial(self._body()))
+                elif self.command == "POST" and path in ("/api/onboarding/algorithm-trial", "/api/onboarding/algorithm-benchmark"):
+                    self._json(202, dashboard.start_algorithm_experiment(self._body(), run=path.endswith("-trial")))
                 elif self.command == "PUT" and path == "/api/pool/workers":
                     self._json(200, dashboard.save_workers(store, self._body()))
                 elif self.command == "POST" and path == "/api/pool/catalog":
