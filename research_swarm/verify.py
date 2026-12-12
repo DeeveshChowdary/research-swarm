@@ -6,7 +6,7 @@ import math
 import platform
 from pathlib import Path
 
-from . import demo, objectives
+from . import demo, objectives, remote_trial
 from .model import SwarmError, digest, finite_number, require
 from .runtime import Docker, host_demo, unchanged, workspace
 
@@ -35,7 +35,11 @@ def verify(
         # Only the exact bundled code and commands may use host Python.
         bundled = spec == demo.SPEC and outputs == demo.OUTPUTS
         text_demo = spec == objectives.spec(spec["objective"]) and outputs == objectives.mock_outputs(spec["objective"])
-        require(bundled or text_demo, "Host execution is limited to bundled demo checks and artifacts")
+        public_data = (remote_trial.matches(spec) and not spec["checks"] and remote_trial.valid_artifacts(outputs)
+                       and {check["output"] for check in spec.get("scientific_checks", [])
+                            if check["kind"] == "artifact" and check["artifact_kind"] == "identity"} == outputs.keys()
+                       and len(spec["scientific_checks"]) == len(outputs))
+        require(bundled or text_demo or public_data, "Host execution requires bundled demo code or fixed public trial data")
     input_files = {**spec["inputs"], **spec["verification_inputs"]}
     contents = {**input_files, **outputs}
     checks = []

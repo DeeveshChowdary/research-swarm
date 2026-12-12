@@ -3,22 +3,55 @@
 import json
 import os
 import re
+import threading
 import time
+import uuid
 from email.utils import parsedate_to_datetime
 from typing import Callable
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
+from .inference import require_remote_proxy, require_remote_target
 from .model import SwarmError, Unavailable, canonical, finite_number, require, string
 
-KINDS = ("omniroute", "freellmapi")
+KINDS = ("omniroute", "freellmapi", "aihorde")
+HORDE_URL = "https://oai.stablehorde.net/v1"
 MAX_RESPONSE = 4 * 1024 * 1024
 FORBIDDEN = {"auto", "default", "fusion", "router", "any"}
 RATE_HEADERS = {
     "x-ratelimit-limit-requests", "x-ratelimit-remaining-requests", "x-ratelimit-reset-requests",
     "x-ratelimit-limit-tokens", "x-ratelimit-remaining-tokens", "x-ratelimit-reset-tokens",
 }
+_credentials = {}
+_credentials_lock = threading.Lock()
+
+
+def _credential_key(settings: dict) -> tuple:
+    return settings["kind"], settings["base_url"], settings.get("catalog_url"), settings["key_env"]
+
+
+def set_gateway_token(settings: dict, token: str | None) -> None:
+    with _credentials_lock:
+        key = _credential_key(settings)
+        if token is None:
+            _credentials.pop(key, None)
+        else:
+            _credentials[key] = token, uuid.uuid4().hex
+
+
+def gateway_token(settings: dict) -> str | None:
+    with _credentials_lock:
+        credential = _credentials.get(_credential_key(settings))
+        return credential[0] if credential else os.environ.get(settings["key_env"])
+
+
+def credential_version(settings: dict) -> str | None:
+    if "key_env" not in settings:
+        return None
+    with _credentials_lock:
+        credential = _credentials.get(_credential_key(settings))
+        return credential[1] if credential else None
 
 
 def endpoint(value: str, name: str) -> str:
@@ -87,18 +120,21 @@ class Gateway:
     def __init__(self, settings: dict, *, token: str | None = None, catalog: bool = False):
         self.settings = settings
         self.base = settings.get("catalog_url", settings["base_url"]) if catalog else settings["base_url"]
-        self.token = token if token is not None else os.environ.get(settings["key_env"])
+        require_remote_proxy(settings, self.base)
+        self.token = token if token is not None else gateway_token(settings)
         self.opener = build_opener(ProxyHandler({}), NoRedirect())
         self.checked_routes: set[str] = set()
 
     def _request(self, resource: str, body: dict | None = None, headers: dict | None = None):
         require(bool(self.token), "Gateway credential is missing")
+        return self._http(resource, body, {"Authorization": "Bearer " + self.token, **(headers or {})})
+
+    def _http(self, resource: str, body: dict | None, headers: dict, *, timeout=25):
         request = Request(self.base + resource, data=None if body is None else canonical(body).encode(), headers={
-            "Authorization": "Bearer " + self.token,
-            "Accept": "application/json", "Content-Type": "application/json", **(headers or {}),
+            "Accept": "application/json", "Content-Type": "application/json", **headers,
         })
         try:
-            with self.opener.open(request, timeout=25 if body else 8) as response:
+            with self.opener.open(request, timeout=timeout if body else 8) as response:
                 raw = response.read(MAX_RESPONSE + 1)
                 require(len(raw) <= MAX_RESPONSE, "Gateway response exceeded the size limit")
                 return json.loads(raw), response.headers
@@ -135,6 +171,7 @@ class Gateway:
         require(self.settings.get("free_only") is True and self.settings.get("strict_pinning") is True,
                 "Gateway must be configured for strict, exclusively free routing")
         require(worker.get("cost") == "free", "Model is not explicitly authorized as free")
+        require_remote_target(worker["provider"], worker["model"], worker["route"])
         expected = assignment(worker)
         details = {**expected, "observed": None, "status": "failed", "quota": {}}
         try:
@@ -164,10 +201,14 @@ class Gateway:
                 observed["provider"] == worker["provider"] and observed["model"] == worker["model"],
                 "Gateway response did not verify the pinned provider/model",
             )
+            require(observed.get("fallback_attempts", 0) == 0, "Gateway attempted an unapproved fallback")
             require(not positive_price(headers.get("X-OmniRoute-Response-Cost")),
                     "Gateway reports a nonzero estimated cost")
             require(headers.get("X-OmniRoute-Cache-Hit") != "true", "Cached responses cannot verify model readiness")
             require(isinstance(result.get("choices"), list) and bool(result["choices"]), "Gateway returned no completion")
+            if isinstance(result.get("usage"), dict):
+                details["usage"] = {key: result["usage"][key] for key in ("prompt_tokens", "completion_tokens", "total_tokens")
+                                    if type(result["usage"].get(key)) is int and result["usage"][key] >= 0}
             details["status"] = "passed"
             return result
         except Unavailable:
@@ -219,6 +260,11 @@ class OmniRoute(Gateway):
 
 
 class FreeLLMAPI(Gateway):
+    def __init__(self, settings: dict, **kwargs):
+        require(settings.get("single_provider_groups") is True or settings.get("simulation") is True,
+                "FreeLLMAPI requires one eligible remote provider per approved unified model group")
+        super().__init__(settings, **kwargs)
+
     def advertised(self, worker: dict, row: dict) -> bool:
         # Grouped IDs use the upstream strict in-group path. Ungrouped pins are preferences.
         return row.get("available") is True and row.get("owned_by") == "freellmapi"
@@ -235,5 +281,47 @@ class FreeLLMAPI(Gateway):
         return "FreeLLMAPI requires an available unified model group"
 
 
+class AIHorde(Gateway):
+    """Official anonymous hosted API for the fixed public math trial."""
+
+    def __init__(self, settings: dict, **kwargs):
+        require(settings["base_url"] == HORDE_URL and not settings.get("catalog_url"),
+                "AI Horde uses its documented HTTPS endpoint")
+        super().__init__(settings, token="unused")
+
+    def _request(self, resource, body=None, headers=None):
+        if body is not None:
+            from .remote_trial import PUBLIC_PROMPTS
+
+            require(body.get("messages") in PUBLIC_PROMPTS, "AI Horde anonymous requests accept fixed public prompts only")
+            require(body.keys() <= {"messages", "max_tokens", "temperature", "model", "stream"}
+                    and body.get("max_tokens") == 32, "Invalid anonymous trial request")
+        return self._http(resource, body, {}, timeout=90)
+
+    def advertised(self, worker, row):
+        return row.get("owned_by") == "aihorde" and super().advertised(worker, row)
+
+    def provenance(self, worker, payload, headers):
+        return {"provider": "aihorde", "model": payload.get("model")}
+
+
+class KiloCatalog(Gateway):
+    """Anonymous metadata for Kilo's official explicitly free routes."""
+
+    def __init__(self):
+        super().__init__({"base_url": "https://ai-gateway.kilo.ai/api/v1"}, token="unused")
+
+    def _request(self, resource, body=None, headers=None):
+        require(resource == "/models" and body is None, "Kilo discovery supports catalog requests only")
+        return self._http(resource, None, {})
+
+    def catalog(self) -> dict:
+        return {name: row for name, row in super().catalog().items()
+                if name.endswith(":free") and not price_conflict(row)
+                and isinstance(row.get("pricing"), dict)
+                and row["pricing"].get("prompt") in ("0", 0)
+                and row["pricing"].get("completion") in ("0", 0)}
+
+
 def adapter(settings: dict, **kwargs) -> Gateway:
-    return {"omniroute": OmniRoute, "freellmapi": FreeLLMAPI}[settings["kind"]](settings, **kwargs)
+    return {"omniroute": OmniRoute, "freellmapi": FreeLLMAPI, "aihorde": AIHorde}[settings["kind"]](settings, **kwargs)

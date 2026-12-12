@@ -5,7 +5,8 @@ import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from .gateways import adapter, assignment, identity, price_conflict
+from .gateways import adapter, assignment, credential_version, identity, price_conflict
+from .inference import require_remote_target
 from .model import SwarmError, Unavailable, digest, require
 from .runtime import Docker, write_files
 
@@ -32,9 +33,12 @@ else:
 
 
 def scope(worker: dict, gateway: dict) -> str:
-    return digest({**assignment(worker), "kind": gateway["kind"], "endpoint": gateway["base_url"],
-                   "credential_source": gateway["key_env"], "catalog_id": worker.get("catalog_id"),
-                   "provider_alias": worker.get("provider_alias"), "simulation": gateway.get("simulation", False)})
+    policy = {**assignment(worker), "kind": gateway["kind"], "endpoint": gateway["base_url"],
+              "credential_source": gateway.get("key_env"), "catalog_id": worker.get("catalog_id"),
+              "provider_alias": worker.get("provider_alias"), "simulation": gateway.get("simulation", False)}
+    if version := credential_version(gateway):
+        policy["credential_version"] = version
+    return digest(policy)
 
 
 def _reported_context(row: dict) -> int | None:
@@ -64,6 +68,20 @@ class ModelPool:
                 }
                 continue
             models = {}
+            inventory = {}
+            for model, route in rows.items():
+                if len(inventory) >= 1000 or model.lower() in ("auto", "default", "fusion", "router", "any"):
+                    continue
+                owner = route.get("owned_by")
+                provider = owner if isinstance(owner, str) and len(owner) < 100 else "unknown"
+                try:
+                    require_remote_target(provider, model, model)
+                except SwarmError:
+                    continue
+                inventory[model[:192]] = {"owner": provider, "available": route.get("available") is not False,
+                                          "price_conflict": price_conflict(route),
+                                          "free_advertised": route.get("is_free") is True,
+                                          "context_limit": _reported_context(route)}
             for worker in self.config["workers"]:
                 if worker.get("gateway") != name:
                     continue
@@ -76,9 +94,9 @@ class ModelPool:
                     }
             catalog[name] = {
                 "scope": digest(settings.get("catalog_url", settings["base_url"])),
-                "checked": time.time(), "connected": True, "error": None, "models": models,
+                "checked": time.time(), "connected": True, "error": None, "models": models, "inventory": inventory,
             }
-        self.store.save_setting("gateway_catalog", catalog)
+        self.store.save_setting("gateway_catalog", {**(self.store.setting("gateway_catalog") or {}), **catalog})
         return self.status()
 
     def status(self) -> dict:
@@ -97,7 +115,8 @@ class ModelPool:
                 snapshot = {}
             gateways[name] = {"kind": settings["kind"], "connected": snapshot.get("connected"),
                               "simulation": settings.get("simulation", False),
-                              "checked": snapshot.get("checked"), "error": snapshot.get("error")}
+                              "checked": snapshot.get("checked"), "error": snapshot.get("error"),
+                              "inventory": snapshot.get("inventory", {})}
             targets[name] = snapshot.get("models", {})
         groups = {}
         for worker in self.config["workers"]:
@@ -107,10 +126,11 @@ class ModelPool:
             model = targets[name].get(worker["route"], {})
             probe = measurements.get(scope(worker, self.config["gateways"][name]))
             quota = self.store.model_quota(worker)
+            minimum = 1 if self.config["gateways"][name]["kind"] == "aihorde" else 2
             full = (
                 quota["retry_until"] > now or
-                bool(quota["rpm"] and quota["minute_used"] + 2 > quota["rpm"]) or
-                bool(quota["rpd"] and quota["day_used"] + 2 > quota["rpd"])
+                bool(quota["rpm"] and quota["minute_used"] + minimum > quota["rpm"]) or
+                bool(quota["rpd"] and quota["day_used"] + minimum > quota["rpd"])
             )
             status = "unreachable" if gateways[name]["connected"] is False else "unverified"
             if model.get("pricing_conflict"):
@@ -133,6 +153,7 @@ class ModelPool:
                 "status": status, "quota": quota, "benchmark": probe,
                 "attempts": attempts, "successes": successes, "last_unavailable": last_unavailable,
                 "provider_quota": call.get("quota", last_probe.get("quota", {})),
+                "provider_limits": {key: worker.get("provider_" + key) for key in ("concurrency", "rpm", "rpd")},
                 "last_provider_failure": call.get("failure"),
             }
             groups.setdefault(identity(worker), []).append(row)

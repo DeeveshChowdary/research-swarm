@@ -6,6 +6,10 @@ import os
 import re
 import sys
 from pathlib import Path
+from urllib.parse import urlsplit
+
+from research_swarm.inference import require_remote_proxy
+from research_swarm.model import require
 
 
 async def run(request: dict) -> int:
@@ -54,8 +58,12 @@ async def run(request: dict) -> int:
             request["max_turns"],
         )
     else:
+        url = os.environ["SWARM_GATEWAY_URL"]
+        require(request.get("simulation") is True and urlsplit(url).hostname in ("127.0.0.1", "::1"),
+                "OpenHarness requires a pinned remote model outside loopback simulation tests")
+        require_remote_proxy({"simulation": True}, url)
         client = OpenAICompatibleClient(
-            api_key=os.environ["SWARM_GATEWAY_TOKEN"], base_url=os.environ["SWARM_GATEWAY_URL"], timeout=25,
+            api_key=os.environ["SWARM_GATEWAY_TOKEN"], base_url=url, timeout=25,
         )
     try:
         engine = QueryEngine(

@@ -4,7 +4,8 @@ import re
 from urllib.parse import urlsplit
 
 from . import demo, objectives
-from .gateways import KINDS, endpoint, exact_id
+from .gateways import HORDE_URL, KINDS, endpoint, exact_id
+from .inference import MODE, require_remote_config
 from .model import SUPERVISORS, bounded_int, identifier, object_fields, require, string, strings
 
 
@@ -26,20 +27,35 @@ def _gateways(raw: dict) -> dict:
     result = {}
     for name, entry in raw.items():
         identifier(name, "gateway name")
-        object_fields(
-            entry, {"kind", "base_url", "key_env", "network", "image", "free_only", "strict_pinning"},
-            {"catalog_url", "simulation"}, "gateway",
-        )
+        horde = isinstance(entry, dict) and entry.get("kind") == "aihorde"
+        object_fields(entry, {"kind", "base_url", "free_only", "strict_pinning"}
+                      | (set() if horde else {"key_env"}),
+                      set() if horde else {"catalog_url", "simulation", "remote_proxy", "worker_runtime", "network", "image",
+                                           "single_provider_groups"},
+                      "gateway")
         require(entry["kind"] in KINDS, f"Unsupported gateway adapter: {entry['kind']}")
         require(entry["free_only"] is True and entry["strict_pinning"] is True,
                 "Require an exclusively free gateway with strict model pinning")
         require(type(entry.get("simulation", False)) is bool, "Gateway simulation must be boolean")
+        require(type(entry.get("remote_proxy", False)) is bool, "remote_proxy must be boolean")
+        if entry["kind"] == "freellmapi":
+            require(entry.get("simulation") is True or entry.get("single_provider_groups") is True,
+                    "FreeLLMAPI requires one eligible remote provider per unified group")
         endpoint(entry["base_url"], "Gateway base URL")
         if "catalog_url" in entry:
             endpoint(entry["catalog_url"], "Gateway catalog URL")
-        _key_name(entry["key_env"])
-        _network(entry["network"])
-        string(entry["image"], "OpenHarness image")
+        if horde:
+            require(entry["base_url"] == HORDE_URL, "Use the official AI Horde endpoint")
+        else:
+            _key_name(entry["key_env"])
+            runtime = entry.get("worker_runtime", "container")
+            require(runtime in ("process", "container"), "worker_runtime must be process or container")
+            if runtime == "container":
+                _network(entry.get("network"))
+                string(entry.get("image"), "OpenHarness image")
+            else:
+                require("image" not in entry and "network" not in entry,
+                        "The scoped OpenHarness process uses the dashboard-accessible gateway URL")
         result[name] = entry.copy()
     return result
 
@@ -47,7 +63,7 @@ def _gateways(raw: dict) -> dict:
 def load_config(raw: dict, *, fixture: bool, allow_paid: bool) -> dict:
     object_fields(
         raw, set(), {"workers", "supervisors", "primary", "parallelism", "omniroute", "verifier_image",
-                     "supervisor_network", "gateways", "primary_gateway", "cross_gateway_failover"},
+                     "supervisor_network", "gateways", "primary_gateway", "cross_gateway_failover", "inference_mode"},
         "config",
     )
     supplied_supervisors = raw.get("supervisors", {})
@@ -59,7 +75,7 @@ def load_config(raw: dict, *, fixture: bool, allow_paid: bool) -> dict:
         object_fields(agent, {"model"}, {"auth", "image", "key_env"}, f"{label} supervisor")
         auth = agent.get("auth", "api_key" if "key_env" in agent else "session")
         require(auth in ("session", "api_key"), "Supervisor auth must be session or api_key")
-        string(agent["model"], "supervisor model")
+        exact_id(agent["model"], "supervisor model")
         if auth == "api_key":
             string(agent.get("image"), "supervisor image")
             _key_name(agent.get("key_env"))
@@ -68,7 +84,7 @@ def load_config(raw: dict, *, fixture: bool, allow_paid: bool) -> dict:
         supervisors[label] = {**agent, "auth": auth}
     primary = raw.get("primary", "claude")
     require(primary in SUPERVISORS, "primary must be claude or codex")
-    parallelism = bounded_int(raw.get("parallelism", 3), 1, 16, "parallelism")
+    parallelism = bounded_int(raw.get("parallelism", 3), 1, 100, "parallelism")
     network = _network(raw.get("supervisor_network", "bridge"))
     gateways = _gateways(raw.get("gateways", {}))
     require(not gateways or raw.get("omniroute") is None, "Use gateways in place of the legacy omniroute setting")
@@ -86,7 +102,8 @@ def load_config(raw: dict, *, fixture: bool, allow_paid: bool) -> dict:
         object_fields(
             worker, {"id", "capabilities"}, {"priority", "enabled", "route", "cooldown_seconds", "concurrency",
                                              "gateway", "provider", "model", "cost", "context_limit", "rpm", "rpd",
-                                             "provider_alias", "catalog_id"},
+                                             "provider_alias", "catalog_id", "provider_concurrency",
+                                             "provider_rpm", "provider_rpd"},
             "worker",
         )
         name = identifier(worker["id"], "worker ID")
@@ -97,7 +114,8 @@ def load_config(raw: dict, *, fixture: bool, allow_paid: bool) -> dict:
             identifier(cap, "capability")
         bounded_int(worker.get("priority", 0), -100, 100, "worker priority")
         bounded_int(worker.get("cooldown_seconds", 30), 0, 3600, "worker cooldown")
-        bounded_int(worker.get("concurrency", 1), 1, 16, "worker concurrency")
+        bounded_int(worker.get("concurrency", 1), 1, 100, "worker concurrency")
+        bounded_int(worker.get("provider_concurrency", 1), 1, 100, "provider concurrency")
         require(type(worker.get("enabled", True)) is bool, "Worker enabled must be boolean")
         if "gateway" in worker:
             require(worker["gateway"] in gateways, f"Unknown gateway for worker {name}")
@@ -109,9 +127,14 @@ def load_config(raw: dict, *, fixture: bool, allow_paid: bool) -> dict:
             if "catalog_id" in worker:
                 exact_id(worker["catalog_id"], "catalog model ID")
             require(worker.get("cost") == "free", f"Worker {name} must have an explicit free cost restriction")
-            if gateways[worker["gateway"]]["kind"] == "omniroute":
+            kind = gateways[worker["gateway"]]["kind"]
+            if kind == "omniroute":
                 require(route == f"{provider}/{worker['model']}", "OmniRoute expects a provider-qualified model ID")
-            for key, maximum in (("context_limit", 10000000), ("rpm", 100000), ("rpd", 10000000)):
+            if kind == "aihorde":
+                require(fixture and provider == "aihorde" and route == worker["model"] and caps == ["math"]
+                        and worker.get("provider_concurrency", 1) == 1, "AI Horde supports the public fixed math trial")
+            for key, maximum in (("context_limit", 10000000), ("rpm", 100000), ("rpd", 10000000),
+                                 ("provider_rpm", 100000), ("provider_rpd", 10000000)):
                 if key in worker:
                     bounded_int(worker[key], 1, maximum, key)
         elif "route" in worker:
@@ -123,6 +146,16 @@ def load_config(raw: dict, *, fixture: bool, allow_paid: bool) -> dict:
         if worker.get("enabled", True):
             enabled.append(worker)
     require(bool(enabled), "Enable at least one worker")
+    provider_limits = {}
+    for worker in enabled:
+        if "provider" not in worker:
+            continue
+        limits = provider_limits.setdefault(worker["provider"], {})
+        for key in ("provider_concurrency", "provider_rpm", "provider_rpd"):
+            ceiling = worker.get(key, 1 if key == "provider_concurrency" else None)
+            if ceiling is not None:
+                limits[key] = min(ceiling, limits.get(key, ceiling))
+    enabled = [{**worker, **provider_limits.get(worker.get("provider"), {})} for worker in enabled]
 
     gateway = raw.get("omniroute")
     routes = {worker["route"] for worker in enabled if "route" in worker and "gateway" not in worker}
@@ -149,13 +182,18 @@ def load_config(raw: dict, *, fixture: bool, allow_paid: bool) -> dict:
         require(routes <= set(free_routes), "Every enabled worker route must be explicitly allowlisted as free")
 
     verifier_image = raw.get("verifier_image")
-    if verifier_image is not None or supervisors or routes or gateways or not fixture:
+    if verifier_image is not None or supervisors or routes or any(
+        gateway["kind"] != "aihorde" for gateway in gateways.values()
+    ) or not fixture:
         string(verifier_image, "verifier_image")
-    return {
+    config = {
+        "inference_mode": raw.get("inference_mode", MODE),
         "workers": enabled, "supervisors": supervisors, "primary": primary, "parallelism": parallelism,
         "omniroute": gateway, "verifier_image": verifier_image, "supervisor_network": network,
         "gateways": gateways, "primary_gateway": primary_gateway, "cross_gateway_failover": cross_gateway,
     }
+    require_remote_config(config)
+    return config
 
 
 def capabilities(config: dict) -> set[str]:

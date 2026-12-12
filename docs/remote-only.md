@@ -1,0 +1,35 @@
+# Hosted free inference
+
+`inference_mode: "remote_only"` is the default and only supported inference mode. The orchestrator rejects local runtime IDs, model files, common local server endpoints and unsupported gateway adapters. The worker and verifier never pull model weights. A localhost gateway is allowed with `remote_proxy: true` when it exclusively proxies hosted APIs. That flag describes how you deployed the gateway. Run the gateway without local backends, routing shortcuts, paid credentials or eligible paid fallback routes.
+
+## Try the public swarm
+
+```sh
+python3 -m research_swarm serve
+# Or start a trial from the CLI and view it on the same dashboard
+python3 -m research_swarm remote-trial --workers 10
+python3 -m research_swarm replay RUN_ID
+```
+
+The dashboard checks the official anonymous AI Horde model catalog. **Model pool → Run hosted math trial** benchmarks selected exact routes and sends only the fixed public prompts bundled with the trial. No login, gateway install, Docker image or generated code execution is required. Every trial task uses a fresh workspace. A provider can be advertised, unreachable, benchmark-failed, or ready. The number of ready models depends on volunteer service availability and remaining capacity. Replay uses saved artifacts and exact arithmetic, without calling the service again. [AI Horde anonymous access and API](https://haidra-org.github.io/AI-Horde/tutorial/first_chat_completion/)
+
+The December 12, 2026 trial `7919d90b68494736` verified three solutions using `koboldcpp/Llama-3.2-3B-Instruct`, `koboldcpp/Qwen2.5-1.5B-Instruct`, and `koboldcpp/Apertus-v1.5-8B`. The checker rejected an initial wrong answer and the orchestrator requested a revision from the same model. The execution stage recorded four hosted calls, 253 reported tokens, no failed HTTP calls, and 25.37 seconds for three accepted outputs. Preflight is separate. Five routes were probed, one returned HTTP 400, and one completed without a verified exact answer. Native Claude Code and Codex generation was skipped because their authenticated sessions were not established as zero-cost. Their scripted stand-ins are labeled mock.
+
+## Onboarding checklist for custom objectives
+
+1. Start a dedicated OmniRoute proxy using a hosted-only, free-only profile. FreeLLMAPI is an optional alternative. Use one approved provider/model per FreeLLMAPI unified group. Configure the research-swarm profile with exact routes, `inference_mode`, and rate ceilings. For containerized OpenHarness use the appropriate internal URL as `base_url` and a localhost URL as `catalog_url` if needed.
+2. Start with one hosted account and add another for independently provisioned fallbacks. Create a [GroqCloud free-plan API key](https://console.groq.com/keys) and confirm the model's [rate limits](https://console.groq.com/docs/rate-limits), or create a [Gemini Developer API key](https://aistudio.google.com/app/apikey) in a billing-disabled project and check its [free-model list](https://aistudio.google.com/docs/pricing). An optional third account is [Cloudflare Workers Free](https://dash.cloudflare.com/) with a scoped Workers AI API token and Account ID. Its [free allocation](https://developers.cloudflare.com/workers-ai/platform/pricing/) is 10,000 Neurons/day and certain models require paid billing. Install provider credentials through your chosen gateway's account-management UI.
+3. Create the dedicated gateway access token. Set `SWARM_OMNIROUTE_API_KEY` for OmniRoute or `SWARM_FREELLMAPI_API_KEY` for FreeLLMAPI, or paste the token in **Model pool → Provider onboarding**. Dashboard entries are process-memory only. Choose **Check connections**, followed by **Benchmark free models**. Catalog entries and upstream quota estimates are evidence of advertising. A successful attributed tool/JSON/executable coding benchmark establishes readiness in this project.
+4. For real Claude Code and Codex supervision, the native adapters use the respective authenticated CLI sessions. Own-account session billing and possible overages cannot be proven zero here, so the default blocks generation. An authorized native profile can be enabled separately using the existing explicit cost opt-in.
+
+The provider inventory combines OmniRoute's published free-tier survey with the provider listings of FreeLLMAPI and deduplicates known aliases. It includes trial, account-required and unverified entries. The official Pollinations generation API and current LLM7 terms require authentication, so those listings are pending account review. A listing has no permission to route traffic. [OmniRoute free-tier survey](https://github.com/cheaper-inference/OmniRoute/blob/68b36bec98bfa031d391f89472a7f9b1d0182e0d/docs/reference/FREE_TIERS.md) · [FreeLLMAPI provider catalog](https://github.com/valorisa/FreeLLMAPI/tree/e7b74a563d4e8738e52dfabf8f9945cc8d15fcf5) · [Pollinations API docs](https://gen.pollinations.ai/docs) · [LLM7 terms](https://github.com/chigwell/llm7.io/blob/main/TERMS.md)
+
+**Hosted free** mode enables custom text objectives after the configured gateway has an eligible, benchmarked worker for each of `research`, `evaluation`, and `writing`. It uses the standard scripted plan and deterministic deliverable checks. Kilo Gateway's documented anonymous `:free` catalog is also checked, and its entries are shown as catalog-only. Two Kilo test calls reported zero cost and returned no usable answer within the requested token limit, so they are outside the trial pool. [Kilo anonymous policy](https://kilo.ai/docs/gateway/authentication)
+
+## Capacity, isolation and history
+
+Select 10, 25, 50 or 100 as an upper bound. The scheduler also caps active workers by host CPU and memory, provider request reservations, and ready dependency tasks. An unconfigured provider concurrency cap defaults to one. Configure `provider_concurrency`, `provider_rpm`, and `provider_rpd` for provider-wide limits and `rpm` and `rpd` for per-model ceilings. Keep all orchestrators that share quota on the same state directory. Little parallel work or one anonymous provider can result in fewer concurrent agents.
+
+To run OpenHarness without a worker image, install the project and the pinned OpenHarness package in one virtual environment and set `worker_runtime: "process"` in the gateway entry. Remove `image` and `network` from that gateway entry. The scoped process reads and writes only declared files through trusted built-in tools and never executes generated code. Python verification of generated code still uses the pinned network-disabled verifier image. The public math trial treats model responses as data.
+
+Before the remote-only requirement was added, the local setup pulled `qwen3:4b`, `llama3.2:3b`, and `granite3.3:2b` (about 6 GB combined). The pre-existing Ollama service was left alone, and the trial is recorded separately from hosted runs. To reclaim the space, remove only those three tags using your existing Ollama application's model manager. Keep the pre-existing `llama3:8b` and other unrelated models or application data.

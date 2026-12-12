@@ -51,18 +51,21 @@ class OpenHarnessIntegration(unittest.TestCase):
             root.mkdir()
             outside = root.parent / "outside.txt"
             outside.write_text("untouched\n")
-            worker = Path(__file__).resolve().parents[1] / "research_swarm" / "openharness_worker.py"
+            project = Path(__file__).resolve().parents[1]
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             try:
                 result = subprocess.run(
-                    [sys.executable, str(worker)], cwd=root, text=True, capture_output=True, timeout=40,
+                    [sys.executable, "-m", "research_swarm.openharness_worker"], cwd=root,
+                    text=True, capture_output=True, timeout=40,
                     input=json.dumps({
                         "route": "test-free-combo", "inputs": [], "outputs": ["answer.txt"], "prompt": "Write answer.",
+                        "simulation": True,
                     }),
                     env={
                         **os.environ, "SWARM_GATEWAY_URL": f"http://127.0.0.1:{server.server_port}/v1",
                         "SWARM_GATEWAY_TOKEN": "synthetic-gateway-key", "NO_PROXY": "127.0.0.1",
+                        "PYTHONPATH": str(project),
                     },
                 )
             finally:

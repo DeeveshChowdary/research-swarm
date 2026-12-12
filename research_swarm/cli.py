@@ -6,7 +6,7 @@ import os
 import sys
 from pathlib import Path
 
-from . import demo, experiment
+from . import demo, experiment, remote_trial
 from .config import load_config
 from .model import SwarmError, canonical
 from .orchestrator import Orchestrator
@@ -47,6 +47,8 @@ def main(argv: list[str] | None = None) -> int:
         command.add_argument("--config", type=Path, required=True)
         command.add_argument("--benchmark", action="store_true", help="Run tool, JSON, and isolated coding probes")
     trial.add_argument("--allow-paid", action="store_true", help="Opt in to native supervisor execution")
+    keyless = commands.add_parser("remote-trial", help="Benchmark and verify actual hosted, anonymous AI Horde models")
+    keyless.add_argument("--workers", type=int, choices=remote_trial.LIMITS, default=10)
 
     from .verification.cli import add_parser as add_verify_parser, run as run_verify
 
@@ -63,6 +65,7 @@ def main(argv: list[str] | None = None) -> int:
                 args.state_dir, _read(args.config) if args.config else None,
                 allow_paid=args.allow_paid, catalog_url=args.catalog_url,
             )
+            dashboard.onboarding_pool.submit(dashboard.inspect_keyless)
             try:
                 with make_server(dashboard, args.port) as server:
                     print(f"Research Swarm dashboard at http://127.0.0.1:{server.server_port}", flush=True)
@@ -74,7 +77,13 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         store = Store(args.state_dir)
         swarm = Orchestrator(store)
-        if args.command in ("pool", "experiment"):
+        if args.command == "remote-trial":
+            spec, raw = remote_trial.prepare(store, args.workers)
+            run_id = swarm.start(spec, raw, fixture=True)
+            print(canonical({"run": run_id, "event": "run_created"}), file=sys.stderr, flush=True)
+            swarm.resume(run_id)
+            print(canonical(swarm.status(run_id)))
+        elif args.command in ("pool", "experiment"):
             raw = _read(args.config)
             config = load_config(raw, fixture=True, allow_paid=True)
             if not config["gateways"]:

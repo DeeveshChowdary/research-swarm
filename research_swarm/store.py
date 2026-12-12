@@ -184,21 +184,41 @@ class Store:
             "retry_until": retry_until,
         }
 
-    def reserve_model(self, worker: dict, desired: int, *, minimum: int = 1) -> tuple[int, int] | None:
+    def reserve_model(self, worker: dict, desired: int, *, minimum: int = 1,
+                      machine_capacity: int | None = None) -> tuple[int, int] | None:
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
+            now = time.time()
+            # Ignore abandoned reservations after the executable and gateway timeouts have elapsed.
+            active = self.db.execute(
+                "SELECT COUNT(*), COALESCE(SUM(provider = ?), 0) FROM model_usage WHERE finished = 0 AND time > ?",
+                (worker["provider"], now - 600),
+            ).fetchone()
+            if (active[1] >= worker.get("provider_concurrency", 1)
+                    or (machine_capacity is not None and active[0] >= machine_capacity)):
+                return None
             quota = self.model_quota(worker)
-            if quota["retry_until"] > time.time():
+            if quota["retry_until"] > now:
                 return None
             rpm = quota["rpm"]
             rpd = quota["rpd"]
             room = min(desired, rpm - quota["minute_used"] if rpm else desired,
                        rpd - quota["day_used"] if rpd else desired)
+            if worker.get("provider_rpm") or worker.get("provider_rpd"):
+                minute, day = self.db.execute(
+                    "SELECT COALESCE(SUM(CASE WHEN time > ? OR (finished = 0 AND time > ?) THEN requests END), 0), "
+                    "COALESCE(SUM(requests), 0) FROM model_usage WHERE provider = ? AND time > ?",
+                    (now - 60, now - 600, worker["provider"], now - 86400),
+                ).fetchone()
+                if worker.get("provider_rpm"):
+                    room = min(room, worker["provider_rpm"] - minute)
+                if worker.get("provider_rpd"):
+                    room = min(room, worker["provider_rpd"] - day)
             if room < minimum:
                 return None
             row = self.db.execute(
                 "INSERT INTO model_usage (provider, model, time, requests) VALUES (?, ?, ?, ?)",
-                (worker["provider"], worker["model"], time.time(), room),
+                (worker["provider"], worker["model"], now, room),
             )
             return row.lastrowid, room
 
@@ -305,14 +325,42 @@ class Store:
 
     def execution_source(self, run: str, config: dict) -> str:
         gateways = config.get("gateways", {})
+        if any(gateway["kind"] not in ("omniroute", "freellmapi", "aihorde") for gateway in gateways.values()):
+            return "historical_local"
         if not config["supervisors"] and not any("route" in worker for worker in config["workers"]):
             return "mock"
         if any(self.checkpoint(run, f"plan:{label}") is not None for label in config["supervisors"]):
             return "live"
         for row in self.db.execute("SELECT body FROM events WHERE run = ? AND event = 'gateway_call'", (run,)):
             call = json.loads(row["body"])
-            if call.get("observed") and call.get("gateway") in gateways and not gateways[call["gateway"]].get("simulation"):
+            if (call.get("observed") and call["status"] == "passed" and call.get("gateway") in gateways
+                    and not gateways[call["gateway"]].get("simulation")):
                 return "live"
         if gateways and all(gateway.get("simulation") for gateway in gateways.values()):
             return "simulated"
         return "unverified"
+
+    def run_metrics(self, run: str) -> dict:
+        rows = self.db.execute(
+            "SELECT event, time, body FROM events WHERE run = ? AND event IN "
+            "('run_running', 'run_succeeded', 'run_failed', 'gateway_call', 'attempt_started') ORDER BY seq", (run,),
+        )
+        started, ended = None, None
+        calls = failures = tokens = retries = 0
+        for row in rows:
+            event = row["event"]
+            if event == "run_running":
+                started = started if started is not None else row["time"]
+                ended = None
+            elif event in ("run_succeeded", "run_failed"):
+                ended = row["time"]
+            else:
+                body = json.loads(row["body"])
+                if event == "gateway_call":
+                    calls += 1
+                    failures += body["status"] != "passed"
+                    tokens += body.get("usage", {}).get("total_tokens", 0)
+                elif body["attempt"] > 1:
+                    retries += 1
+        return {"calls": calls, "failed_calls": failures, "reported_tokens": tokens, "retries": retries,
+                "elapsed_seconds": round(ended - started, 2) if started is not None and ended is not None else None}

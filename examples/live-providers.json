@@ -1,4 +1,5 @@
 {
+  "inference_mode": "remote_only",
   "primary_gateway": "omniroute",
   "cross_gateway_failover": false,
   "gateways": {
@@ -10,7 +11,8 @@
       "image": "research-swarm/openharness:local",
       "network": "swarm-gateway",
       "free_only": true,
-      "strict_pinning": true
+      "strict_pinning": true,
+      "remote_proxy": true
     }
   },
   "supervisors": {
@@ -25,7 +27,7 @@
       "model": "llama-3.1-8b-instant",
       "route": "groq/llama-3.1-8b-instant",
       "cost": "free",
-      "capabilities": ["coding", "research", "writing"],
+      "capabilities": ["coding", "research", "evaluation", "writing"],
       "rpm": 8,
       "rpd": 60
     }

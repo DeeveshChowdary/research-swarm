@@ -1,22 +1,17 @@
 """Independent supervisor protocols and OpenHarness worker adapter."""
 
 import json
-import os
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Callable
 
-from . import demo, experiment, objectives
+from . import demo, experiment, objectives, remote_trial
 from .config import capabilities
+from .gateways import gateway_token
 from .model import SwarmError, Unavailable, canonical, files, require
-from .runtime import Docker, capture_files, unchanged, workspace, write_files
+from .runtime import Docker, _process, capture_files, unchanged, workspace, write_files
 from .supervisors import generate
-
-
-def secret(name: str) -> str:
-    value = os.environ.get(name)
-    require(bool(value), f"Set the credential environment variable {name}")
-    return value
 
 
 class Agents:
@@ -48,6 +43,8 @@ class Agents:
         if label not in self.config["supervisors"]:
             if experiment.is_trial(spec):
                 return experiment.plan(spec)
+            if remote_trial.matches(spec):
+                return remote_trial.plan(spec)
             if objectives.matches(spec):
                 return objectives.plan(label)
             return demo.propose(label)
@@ -68,11 +65,11 @@ class Agents:
 
     def review(self, label: str, stage: str, spec: dict, value: dict) -> dict:
         if label not in self.config["supervisors"]:
-            if experiment.is_trial(spec):
+            if experiment.is_trial(spec) or remote_trial.matches(spec):
                 approved = stage == "plan" or value["verification"]["passed"]
                 return {"approve": approved, "reason": "Checked each independent solution against the trial contract."}
             if objectives.matches(spec):
-                return objectives.review(stage, value)
+                return objectives.review(stage, value, hosted=bool(self.config["gateways"]))
             return demo.review(label, stage, value)
         return self._response(
             label, f"review-{stage}",
@@ -102,7 +99,13 @@ class Agents:
             "previous_attempt_feedback": feedback,
         }
         if "gateway" in agent:
-            self._openharness(agent, task, inputs, root, payload, audit)
+            if self.config["gateways"][agent["gateway"]]["kind"] == "aihorde":
+                require(remote_trial.matches(spec) and len(task["outputs"]) == 1, "AI Horde trial instructions are fixed")
+                prompt = remote_trial.REVISION if feedback or task.get("revision") else remote_trial.TASK
+                value = remote_trial.answer(agent, prompt, lambda call: audit("gateway_call", call))
+                write_files(root, {task["outputs"][0]: remote_trial.artifact(value)})
+            else:
+                self._openharness(agent, task, inputs, root, payload, audit)
         else:
             if label in self.config["supervisors"]:
                 reply = self._response(
@@ -126,21 +129,27 @@ class Agents:
         audit: Callable[[str, dict], None],
     ) -> None:
         gateway = self.config["gateways"][agent["gateway"]]
-        result = self.docker.run(
-            gateway["image"], ["python", "-m", "research_swarm.openharness_worker"], root, 180,
-            network=gateway["network"],
-            env={
-                "SWARM_GATEWAY_TOKEN": secret(gateway["key_env"]),
-                "SWARM_GATEWAY_URL": gateway["base_url"],
-            },
-            stdin=canonical({
-                "route": agent["route"], "outputs": task["outputs"], "inputs": sorted(inputs),
-                "prompt": canonical(payload), "target": agent,
-                "gateway": {key: gateway[key] for key in ("kind", "free_only", "strict_pinning")},
-                "max_turns": agent.get("request_budget", 8),
-                "max_tokens": min(2048, max(384, agent.get("context_limit", 8192) // 4)),
-            }),
-        )
+        token = gateway_token(gateway)
+        require(bool(token), "Set the pinned gateway credential in the Model Pool or server environment")
+        request = canonical({
+            "route": agent["route"], "outputs": task["outputs"], "inputs": sorted(inputs),
+            "prompt": canonical(payload), "target": agent,
+            "gateway": {key: gateway[key] for key in
+                        ("kind", "free_only", "strict_pinning", "simulation", "remote_proxy", "single_provider_groups")
+                        if key in gateway},
+            "max_turns": agent.get("request_budget", 8),
+            "max_tokens": min(2048, max(384, agent.get("context_limit", 8192) // 4)),
+        })
+        variables = {"SWARM_GATEWAY_TOKEN": token, "SWARM_GATEWAY_URL": gateway["base_url"]}
+        if gateway.get("worker_runtime") == "process":
+            # OpenHarness executes built-in file tools only; generated code is handled by the separate verifier.
+            variables["SWARM_GATEWAY_URL"] = gateway.get("catalog_url", gateway["base_url"])
+            variables.update(HOME=str(root), LC_ALL="C", TZ="UTC")
+            result = _process([sys.executable, "-I", "-m", "research_swarm.openharness_worker"], root, variables, 180,
+                              stdin=request)
+        else:
+            result = self.docker.run(gateway["image"], ["python", "-m", "research_swarm.openharness_worker"], root, 180,
+                                     network=gateway["network"], env=variables, stdin=request)
         calls = []
         for line in result.stdout.splitlines():
             try:

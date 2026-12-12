@@ -17,4 +17,4 @@ research-swarm = "research_swarm.cli:main"
 include = ["research_swarm*"]
 
 [tool.setuptools.package-data]
-research_swarm = ["web/*.html", "web/*.css", "web/*.js", "web/*.png"]
+research_swarm = ["web/*.html", "web/*.css", "web/*.js", "web/*.png", "web/providers.json"]

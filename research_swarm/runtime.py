@@ -17,6 +17,17 @@ from .model import MAX_FILE_BYTES, SwarmError, artifact_path, files, require
 MAX_PROCESS_OUTPUT = 1024 * 1024
 
 
+def worker_capacity(limit: int) -> int:
+    """Use no more than one local executor per CPU and reserve 2 GiB for the host."""
+    cpus = os.cpu_count() or 1
+    try:
+        gib = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") / (1024 ** 3)
+    except (ValueError, OSError):
+        gib = 0
+    resources = max(1, int((gib - 2) / 0.75)) if gib > 0 else min(4, cpus)
+    return min(limit, cpus, resources)
+
+
 def workspace(parent: Path, prefix: str, contents: dict[str, str]) -> Path:
     parent.mkdir(parents=True, exist_ok=True)
     root = Path(tempfile.mkdtemp(dir=parent, prefix=f"{prefix}-"))

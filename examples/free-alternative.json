@@ -1,4 +1,5 @@
 {
+  "inference_mode": "remote_only",
   "primary_gateway": "freellmapi",
   "cross_gateway_failover": false,
   "gateways": {
@@ -10,7 +11,9 @@
       "image": "research-swarm/openharness:local",
       "network": "swarm-gateway",
       "free_only": true,
-      "strict_pinning": true
+      "strict_pinning": true,
+      "remote_proxy": true,
+      "single_provider_groups": true
     }
   },
   "workers": [

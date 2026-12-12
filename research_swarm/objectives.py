@@ -77,14 +77,15 @@ def plan(label: str) -> dict:
     return {"tasks": TASKS}
 
 
-def review(stage: str, value: dict) -> dict:
+def review(stage: str, value: dict, *, hosted=False) -> dict:
     if stage == "plan":
         approved = {task["id"] for task in TASKS} == {task["id"] for task in value["tasks"]}
-        reason = "The simulated plan assigns all three deliverables."
+        reason = "The scripted plan assigns all three deliverables."
     else:
         approved = value["verification"]["passed"] and set(value["files"]) == set(OUTPUTS)
-        reason = "The generated demo documents passed the objective and deliverable checks."
-    return {"approve": approved, "reason": reason if approved else "The demo contract was unmet."}
+        reason = ("The hosted worker documents passed the objective and deliverable checks." if hosted else
+                  "The generated demo documents passed the objective and deliverable checks.")
+    return {"approve": approved, "reason": reason if approved else "The objective contract was unmet."}
 
 
 def mock_outputs(objective: str) -> dict[str, str]:

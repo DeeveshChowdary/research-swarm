@@ -5,6 +5,7 @@ import logging
 import os
 import re
 import threading
+import time
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -14,12 +15,14 @@ from importlib.resources import files
 from pathlib import Path, PurePosixPath
 from urllib.parse import parse_qs, urlsplit
 
-from . import demo, objectives
+from . import demo, objectives, remote_trial
 from .config import load_config
+from .gateways import KiloCatalog, adapter, gateway_token, set_gateway_token
+from .inference import MODE
 from .model import SUPERVISORS, SwarmError, artifact_path, canonical, object_fields, require, string
 from .orchestrator import Orchestrator
 from .pool import ModelPool
-from .runtime import capture_files
+from .runtime import capture_files, worker_capacity
 from .store import Store
 from .supervisors import auth_status
 from .verify import manifest
@@ -90,7 +93,7 @@ class Dashboard:
         with closing(Store(root)):
             pass
         if config is not None:
-            load_config(config, fixture=False, allow_paid=True)
+            load_config(config, fixture=not config.get("supervisors"), allow_paid=True)
         if catalog_url:
             address = urlsplit(catalog_url)
             require(
@@ -106,9 +109,94 @@ class Dashboard:
         self.operations: dict[str, str] = {}
         self.lock = threading.Lock()
         self.pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix="swarm-job")
+        self.onboarding_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="swarm-onboarding")
+        self.trial = {}
 
     def close(self) -> None:
+        self.onboarding_pool.shutdown()
         self.pool.shutdown()
+        for settings in (self.config or {}).get("gateways", {}).values():
+            set_gateway_token(settings, None)
+
+    def inspect_keyless(self) -> None:
+        with closing(Store(self.root)) as store:
+            snapshots = {}
+            for name, client in (("aihorde", adapter(remote_trial.GATEWAY)), ("kilo-gateway", KiloCatalog())):
+                available = []
+                error = None
+                try:
+                    rows = client.catalog()
+                    available = sorted(model for model, row in rows.items()
+                                       if name != "aihorde" or row.get("owned_by") == "aihorde")
+                except SwarmError as exc:
+                    error = str(exc)
+                snapshots[name] = {"connected": error is None, "models": available, "error": error, "checked": time.time()}
+            store.save_setting("keyless_discovery", snapshots)
+
+    def onboarding(self, store: Store) -> dict:
+        provider_rows = json.loads(files("research_swarm").joinpath("web", "providers.json").read_text(encoding="utf-8"))
+        settings = (self.config or {}).get("gateways", {})
+        config = self._live_config(store) if self.config else {}
+        snapshots = {name: row for name, row in (store.setting("keyless_discovery") or {}).items()
+                     if isinstance(row, dict) and time.time() - row.get("checked", 0) <= 300}
+        observed = snapshots.get("aihorde", {})
+        models = {}
+        if observed.get("models"):
+            try:
+                raw = remote_trial.configuration({model: {"owned_by": "aihorde"} for model in observed["models"]}, 10)
+                pool = ModelPool(store, load_config(raw, fixture=True, allow_paid=False)).status()
+                models = {group["model"]: group["routes"][0] for group in pool["models"]}
+            except SwarmError:
+                pass
+        with self.lock:
+            trial = self.trial.copy()
+        return {
+            "inference_mode": MODE, "limits": remote_trial.LIMITS, "host_capacity": worker_capacity(100),
+            "providers": provider_rows, "keyless": observed, "keyless_catalogs": snapshots, "models": models, "trial": trial,
+            "gateways": {name: {"kind": row["kind"], "credential_present": bool(gateway_token(row))}
+                         for name, row in settings.items()},
+            "configured_workers": len(config.get("workers", [])),
+        }
+
+    def save_credential(self, store: Store, body: dict) -> dict:
+        object_fields(body, {"gateway", "credential"}, set(), "gateway credential")
+        name, token = body["gateway"], body["credential"]
+        settings = (self.config or {}).get("gateways", {})
+        require(isinstance(name, str) and name in settings, "No such configured gateway")
+        require(isinstance(token, str) and len(token) <= 4096 and all(33 <= ord(char) <= 126 for char in token),
+                "Gateway credential must be a token with no whitespace")
+        set_gateway_token(settings[name], token or None)
+        catalog = store.setting("gateway_catalog") or {}
+        catalog.pop(name, None)
+        store.save_setting("gateway_catalog", catalog)
+        return self.onboarding(store)
+
+    def start_public_trial(self, body: dict) -> dict:
+        object_fields(body, {"workers"}, set(), "public trial")
+        limit = body["workers"]
+        require(type(limit) is int and limit in remote_trial.LIMITS, "Choose 10, 25, 50 or 100 workers")
+        with self.lock:
+            if self.trial.get("state") == "benchmarking":
+                raise APIError(409, "The public trial is already benchmarking")
+            self.trial = {"state": "benchmarking"}
+            self.onboarding_pool.submit(self._prepare_public_trial, limit)
+        return {"state": "benchmarking"}
+
+    def _prepare_public_trial(self, limit: int) -> None:
+        try:
+            with closing(Store(self.root)) as store:
+                self.inspect_keyless()
+                spec, config = remote_trial.prepare(store, limit)
+                run = Orchestrator(store).start(spec, config, fixture=True)
+            self._queue(run, "execute")
+            result = {"state": "queued", "id": run}
+        except (SwarmError, OSError, ValueError) as exc:
+            result = {"state": "failed", "error": str(exc)}
+        except Exception:
+            LOG.exception("Public hosted trial preparation failed")
+            result = {"state": "failed", "error": "Public trial preparation failed"}
+        with self.lock:
+            self.trial = result
 
     def _live_config(self, store: Store) -> dict:
         require(self.config is not None, "Start the dashboard with --config to connect live providers")
@@ -144,18 +232,26 @@ class Dashboard:
                 self.operations.pop(run, None)
 
     def submit(self, store: Store, body: dict) -> dict:
-        object_fields(body, {"objective", "mode"}, {"approve_cost"}, "submission")
+        object_fields(body, {"objective", "mode"}, {"approve_cost", "workers"}, "submission")
         objective = string(body["objective"], "objective").strip()
         require(len(objective) <= 3000, "Objective exceeds 3,000 characters")
-        require(body["mode"] in ("demo", "live"), "Choose demo or live mode")
-        fixture = body["mode"] == "demo"
-        config = {"workers": objectives.WORKERS} if fixture else self._live_config(store)
-        if not fixture:
+        mode = body["mode"]
+        require(mode in ("demo", "hosted", "live"), "Choose demo, hosted or live mode")
+        native = mode == "live"
+        config = {"workers": objectives.WORKERS} if mode == "demo" else self._live_config(store)
+        if "workers" in body:
+            limit = body["workers"]
+            require(type(limit) is int and limit in remote_trial.LIMITS, "Choose 10, 25, 50 or 100 workers")
+            config = {**config, "parallelism": limit}
+        if native:
             require(self.allow_paid and body.get("approve_cost") is True,
                     "Live supervisors require server-side --allow-paid and explicit cost approval")
             require(self._ready(store, config), "Check the native logins and benchmark the pinned free workers first")
-        run = Orchestrator(store).start(objectives.spec(objective), config, fixture=fixture, allow_paid=not fixture)
-        self._queue(run, "execute", paced=fixture, cost=not fixture)
+        if mode == "hosted":
+            config = {**config, "supervisors": {}}
+            require(self._hosted_ready(store, config), "Benchmark a pinned free worker for each objective capability first")
+        run = Orchestrator(store).start(objectives.spec(objective), config, fixture=not native, allow_paid=native)
+        self._queue(run, "execute", paced=mode == "demo", cost=native)
         return {"id": run}
 
     def action(self, store: Store, record: dict, action: str, body: dict) -> dict:
@@ -169,6 +265,8 @@ class Dashboard:
             self._queue(run, action)
         else:
             require(record["status"] != "succeeded", "This run is already complete")
+            require(store.execution_source(run, record["config"]) != "historical_local",
+                    "The remote-only policy prevents resuming historical local runs")
             native = bool(record["config"]["supervisors"])
             require(not native or (self.allow_paid and body.get("approve_cost") is True),
                     "Resuming native supervisors requires server-side --allow-paid and explicit cost approval")
@@ -189,6 +287,7 @@ class Dashboard:
             "status": status, "mode": mode, "execution": execution, "operation": operation,
             "scientific_verification": evidence,
             "verified": bool(receipt and receipt["passed"] and (not evidence or evidence["status"] == "verified")),
+            "inference_mode": "historical_local" if execution == "historical_local" else MODE,
             "error": record["error"],
         }
 
@@ -238,6 +337,7 @@ class Dashboard:
             "reviews": {label: store.checkpoint(run, f"result-review:{label}") for label in SUPERVISORS},
             "last_replay": last_replay, "operation_error": last_operation_error,
             "events": events, "cursor": events[-1]["seq"] if events else after,
+            "metrics": store.run_metrics(run),
         }
 
     def artifact(self, store: Store, record: dict, name: str) -> dict:
@@ -255,7 +355,7 @@ class Dashboard:
 
     @staticmethod
     def _ready(store: Store, config: dict) -> bool:
-        if not config.get("gateways"):
+        if not config.get("gateways") or set(config.get("supervisors", {})) != set(SUPERVISORS):
             return False
         native = store.setting("supervisor_status") or {}
         for label in SUPERVISORS:
@@ -268,13 +368,22 @@ class Dashboard:
         normalized = load_config(config, fixture=False, allow_paid=True)
         return bool(ModelPool(store, normalized).candidates())
 
+    @staticmethod
+    def _hosted_ready(store: Store, config: dict) -> bool:
+        if not config.get("gateways"):
+            return False
+        normalized = load_config({**config, "supervisors": {}}, fixture=True, allow_paid=False)
+        ready = ModelPool(store, normalized).candidates()
+        capabilities = {cap for row in ready.values() for cap in row["capabilities"]}
+        return {task["capability"] for task in objectives.TASKS} <= capabilities
+
     def model_pool(self, store: Store) -> dict:
         config = self._live_config(store) if self.config else {}
         gateway = config.get("omniroute")
         provided = [supervisor(label, config, for_run=False) for label in SUPERVISORS]
         exact = None
         if config.get("gateways"):
-            normalized = load_config(config, fixture=False, allow_paid=True)
+            normalized = load_config(config, fixture=not config.get("supervisors"), allow_paid=True)
             exact = ModelPool(store, normalized).status()
             checks = store.setting("supervisor_status") or {}
             provided = [{**provider, "authenticated": checks.get(provider["id"], {}).get("authenticated")}
@@ -288,8 +397,9 @@ class Dashboard:
                 "routes": sorted(gateway["free_routes"]) if gateway else [],
             },
             "live_configured": bool(self.config), "live_ready": self._ready(store, config) and self.allow_paid,
+            "hosted_ready": self._hosted_ready(store, config),
             "paid_opt_in": self.allow_paid, "exact_pool": exact,
-            "legacy": bool(gateway),
+            "legacy": bool(gateway), "inference_mode": MODE,
         }
 
     def save_workers(self, store: Store, body: dict) -> dict:
@@ -306,7 +416,7 @@ class Dashboard:
                 updated[name] = {**authoritative[name], **worker}
             require(updated.keys() == authoritative.keys(), "Manage exact provider routes in the server configuration")
             config = {**current, "workers": list(updated.values())}
-            load_config(config, fixture=False, allow_paid=True)
+            load_config(config, fixture=not config.get("supervisors"), allow_paid=True)
             store.save_setting("workers", config["workers"])
             return self.model_pool(store)
         config = {**current, "workers": body["workers"]}
@@ -320,7 +430,7 @@ class Dashboard:
     def catalog(self, store: Store) -> dict:
         config = self._live_config(store)
         if config.get("gateways"):
-            normalized = load_config(config, fixture=False, allow_paid=True)
+            normalized = load_config(config, fixture=not config.get("supervisors"), allow_paid=True)
             store.save_setting("supervisor_status", {
                 label: auth_status(label, settings) for label, settings in normalized["supervisors"].items()
             })
@@ -348,7 +458,8 @@ class Dashboard:
         return {"available": sorted(advertised & set(gateway["free_routes"]))}
 
     def benchmark(self, store: Store) -> dict:
-        normalized = load_config(self._live_config(store), fixture=False, allow_paid=True)
+        config = self._live_config(store)
+        normalized = load_config(config, fixture=not config.get("supervisors"), allow_paid=True)
         require(bool(normalized["gateways"]), "Configure strict free gateways before benchmarking")
         ModelPool(store, normalized).measure()
         return self.model_pool(store)
@@ -418,6 +529,16 @@ def make_server(dashboard: Dashboard, port: int) -> ThreadingHTTPServer:
                     self._json(202, dashboard.submit(store, self._body()))
                 elif self.command == "GET" and path == "/api/pool":
                     self._json(200, dashboard.model_pool(store))
+                elif self.command == "GET" and path == "/api/onboarding":
+                    self._json(200, dashboard.onboarding(store))
+                elif self.command == "PUT" and path == "/api/onboarding/credential":
+                    self._json(200, dashboard.save_credential(store, self._body()))
+                elif self.command == "POST" and path == "/api/onboarding/check":
+                    object_fields(self._body(), set(), set(), "connection check")
+                    dashboard.inspect_keyless()
+                    self._json(200, dashboard.onboarding(store))
+                elif self.command == "POST" and path == "/api/onboarding/trial":
+                    self._json(202, dashboard.start_public_trial(self._body()))
                 elif self.command == "PUT" and path == "/api/pool/workers":
                     self._json(200, dashboard.save_workers(store, self._body()))
                 elif self.command == "POST" and path == "/api/pool/catalog":

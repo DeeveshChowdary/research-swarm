@@ -142,7 +142,7 @@ class SwarmTests(unittest.TestCase):
             "gateways": {"omni": {
                 "kind": "omniroute", "strict_pinning": True,
                 "base_url": "http://omniroute:20128/v1", "key_env": "ROUTER_TEST", "free_only": True,
-                "network": "gateway-network", "image": "worker-image",
+                "network": "gateway-network", "image": "worker-image", "simulation": True,
             }},
             "verifier_image": "verifier-image",
         }

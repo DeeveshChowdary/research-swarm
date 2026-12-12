@@ -146,7 +146,7 @@ def validate_spec(spec: Any) -> dict:
 def validate_plan(plan: Any, spec: dict, capabilities: set[str], workers: set[str] | None = None) -> dict:
     object_fields(plan, {"tasks"}, set(), "plan")
     tasks = plan["tasks"]
-    require(isinstance(tasks, list) and 1 <= len(tasks) <= 64, "Plan must contain 1–64 tasks")
+    require(isinstance(tasks, list) and 1 <= len(tasks) <= 100, "Plan must contain 1–100 tasks")
     known = set()
     outputs = []
     for item in tasks:

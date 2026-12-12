@@ -6,7 +6,8 @@ const TABS = [["swarm", "Swarm"], ["attempts", "Attempts"], ["artifacts", "Artif
   ["logs", "Logs"], ["verification", "Verification"]];
 const LABELS = {
   demo: "Demo", live: "Live", simulated: "Simulated", unverified: "Provider unverified",
-  mixed: "Mixed", native: "Real", omniroute: "OmniRoute", freellmapi: "FreeLLMAPI",
+  mixed: "Mixed", native: "Real", omniroute: "OmniRoute", freellmapi: "FreeLLMAPI", aihorde: "AI Horde",
+  historical_local: "Historical local inference",
   mock: "Mock", succeeded: "Completed", passed: "Passed", pending: "Pending", running: "Running",
   blocked: "Waiting", failed: "Failed", unavailable: "Unavailable", interrupted: "Interrupted",
 };
@@ -167,11 +168,13 @@ function renderDetail(force = false) {
     return;
   }
   const isMoving = active(run) || Boolean(run.operation) || store.saving;
-  const resume = run.status === "succeeded" ? null : button("Resume run", "resume", "neutral", {disabled: isMoving});
+  const resume = run.status === "succeeded" || run.inference_mode === "historical_local"
+    ? null : button("Resume run", "resume", "neutral", {disabled: isMoving});
   const head = node("div", {class: "run-header"},
     node("div", {class: "row"}, badge(run.execution === "mock" ? "demo" : run.execution || "unverified",
       run.execution === "mock" ? "Demo · Mock agents" : undefined), run.mode === "mixed" ? badge("mixed") : null,
-      badge(run.status, undefined, true), node("span", {class: "mono subtle run-id"}, run.id)),
+      badge(run.status, undefined, true), badge("neutral", run.inference_mode),
+      node("span", {class: "mono subtle run-id"}, run.id)),
     node("div", {class: "run-heading"}, node("h2", {}, run.objective), resume),
     stageRail(run));
   $("detail-head").replaceChildren(head);
@@ -183,6 +186,15 @@ function renderDetail(force = false) {
   const panel = node("div", {class: "detail-content", role: "tabpanel", id: "run-panel",
     "aria-labelledby": "tab-" + store.tab, tabindex: "0"});
   if (run.error) panel.append(notice(run.error, "error"));
+  if (run.metrics?.calls) {
+    const {calls, failed_calls, reported_tokens, retries, elapsed_seconds} = run.metrics;
+    const completed = run.verified ? run.tasks.filter((task) => task.status === "passed").length : 0;
+    const duration = elapsed_seconds !== null ? " · " + elapsed_seconds + " s" : "";
+    const throughput = completed && elapsed_seconds > 0
+      ? " · " + (60 * completed / elapsed_seconds).toFixed(1) + " verified tasks/min" : "";
+    panel.append(node("p", {class: "subtle"}, calls + " API calls · " + failed_calls + " failed calls · " +
+      retries + " retries/revisions · " + reported_tokens + " reported tokens" + duration + throughput));
+  }
   if (run.operation_error && run.operation_error.error !== run.error && run.operation_error.action !== "replay") {
     panel.append(notice(run.operation_error.error, "error"));
   }
@@ -202,7 +214,7 @@ function agentsById(run) {
 
 function agentName(agent) {
   if (!agent) return "Unknown agent";
-  if (agent.kind === "omniroute" || agent.kind === "freellmapi") return agent.model || agent.name;
+  if (agent.role === "worker" && agent.kind !== "mock") return agent.model || agent.name;
   return agent.name;
 }
 
@@ -497,7 +509,8 @@ function verificationView(run) {
 function modelStatus() {
   const pool = store.pool;
   $("live-option").disabled = !pool?.live_ready;
-  if ($("live-option").disabled && $("live-option").checked) {
+  $("hosted-option").disabled = !pool?.hosted_ready;
+  if ([$("live-option"), $("hosted-option")].some((input) => input.disabled && input.checked)) {
     $("objective-form").elements.mode.value = "demo";
     $("approve-cost").checked = false;
   }
@@ -506,7 +519,7 @@ function modelStatus() {
 
 async function loadPool() {
   try {
-    store.pool = await api("/pool");
+    [store.pool, store.onboarding] = await Promise.all([api("/pool"), api("/onboarding")]);
     modelStatus();
     if (store.page === "pool") renderPool();
   } catch (error) {
@@ -514,13 +527,70 @@ async function loadPool() {
   }
 }
 
+function onboardingSection() {
+  const data = store.onboarding;
+  if (!data) return null;
+  const checks = data.keyless;
+  const trial = data.trial;
+  const primary = new Set(["aihorde", "kilo-gateway", "groq", "gemini", "cloudflare-ai", "openrouter"]);
+  const rows = data.providers.filter((row) => row.id !== "ollama");
+  function providerRow(row) {
+    const snapshot = data.keyless_catalogs[row.id];
+    return node("article", {class: "provider-card"}, node("strong", {}, row.name),
+      node("div", {class: "row"}, badge("neutral", row.access),
+        snapshot?.connected ? badge("ready", "Catalog connected")
+          : badge("neutral", row.policy === "avoid" ? "Excluded" : "Unverified")),
+      node("p", {}, row.links.join(" · ") + (row.quota ? " · " + row.quota : "")),
+      snapshot?.error && row.id !== "aihorde" ? node("p", {}, snapshot.error) : null,
+      snapshot?.connected && row.id !== "aihorde" ? node("details", {},
+        node("summary", {}, snapshot.models.length + " advertised zero-price routes"),
+        snapshot.models.map((model) => node("div", {}, node("code", {}, model), " · Catalog only"))) : null,
+      row.signup ? node("a", {href: row.signup, target: "_blank", rel: "noopener noreferrer"},
+        row.id === "aihorde" ? "Optional account" : "Provider setup") : null);
+  }
+  return node("section", {class: "panel pool-section"},
+    heading("Provider onboarding", badge("neutral", data.inference_mode)),
+    node("p", {}, "Hosted APIs only. Free worker routes are pinned to exact models. " +
+      "This host allows up to " + data.host_capacity + " concurrent executors before provider limits."),
+    node("p", {}, "Create provider keys in the provider console and install them in your free-only gateway. " +
+      "Gateway access tokens entered below stay in this dashboard process until restart."),
+    Object.entries(data.gateways).map(([name, gateway]) => node("form",
+      {class: "row credential-form", "data-gateway": name, method: "post"},
+      node("label", {class: "field"}, name + " gateway token",
+        node("input", {name: "credential", type: "password", autocomplete: "off", maxlength: 4096,
+          placeholder: gateway.credential_present ? "Token present" : "Paste gateway token"})),
+      node("button", {class: "button button-neutral", type: "submit"}, "Set session token"))),
+    node("div", {class: "row"}, button("Check keyless connections", "check-keyless"),
+      node("label", {}, "Trial worker limit ",
+        node("select", {id: "trial-limit", "aria-label": "Trial worker limit"},
+          data.limits.map((limit) => node("option", {value: limit}, String(limit))))),
+      button("Run hosted math trial", "hosted-trial", "primary", {disabled: trial.state === "benchmarking"})),
+    trial.state === "queued" ? node("a", {href: "#run/" + trial.id}, "Open hosted trial") : null,
+    trial.state === "benchmarking" ? notice("Benchmarking exact hosted models…") : null,
+    trial.error ? notice(trial.error, "error") : null,
+    checks.error ? notice(checks.error, "error") : null,
+    checks.connected ? node("details", {class: "record"},
+      node("summary", {}, checks.models.length + " AI Horde catalog entries"),
+      checks.models.map((name) => node("div", {class: "row"}, node("code", {}, name),
+        badge(data.models[name]?.status || "unverified",
+          data.models[name]?.status?.replaceAll("-", " ") || "Catalog only")))) : null,
+    node("div", {class: "provider-grid"}, rows.filter((row) => primary.has(row.id)).map(providerRow)),
+    node("details", {class: "record"}, node("summary", {}, "Other upstream provider listings"),
+      node("p", {}, "Published allowances can change. Entries require account, terms, and route checks before use."),
+      node("div", {class: "provider-grid"}, rows.filter((row) => !primary.has(row.id)).map(providerRow))));
+}
+
 function updateForm() {
-  const live = $("objective-form").elements.mode.value === "live";
+  const mode = $("objective-form").elements.mode.value;
+  const live = mode === "live";
   $("cost-label").hidden = !live;
   $("start-run").disabled = store.started || live && !$("approve-cost").checked;
-  $("start-run").textContent = store.started ? "Starting…" : live ? "▷ Start live run" : "▷ Start demo run";
-  $("mode-note").textContent = live ? "Claude Code and Codex supervise. Workers use allowlisted OmniRoute routes."
-    : "Mock agents build a worksheet for your objective. No credentials needed.";
+  $("start-run").textContent = store.started ? "Starting…" : "▷ Start " + mode + " run";
+  $("mode-note").textContent = {
+    live: "Claude Code and Codex supervise. Workers use pinned free hosted routes.",
+    hosted: "Free hosted workers write the worksheet. Scripted supervisors delegate and independent checks verify deliverables.",
+    demo: "Mock agents build a worksheet for your objective. No credentials needed.",
+  }[mode];
 }
 
 function providerStatus(agent) {
@@ -543,7 +613,12 @@ function exactPoolSection(pool) {
       node("div", {class: "row"}, badge(gateway.kind), gateway.simulation ? badge("simulated") : null,
         gateway.connected === true ? badge("ready", "Catalog connected") : gateway.connected === false
           ? badge("failed", "Unreachable") : badge("neutral", "Unchecked")),
-      gateway.error ? node("p", {}, gateway.error) : null));
+      gateway.error ? node("p", {}, gateway.error) : null,
+      Object.keys(gateway.inventory || {}).length ? node("details", {},
+        node("summary", {}, Object.keys(gateway.inventory).length + " advertised entries"),
+        Object.entries(gateway.inventory).filter(([, row]) => row.available && !row.price_conflict)
+          .slice(0, 100).map(([id, row]) => node("div", {class: "row"}, node("code", {}, id),
+            badge("unverified", row.free_advertised ? "Advertised free · unchecked" : "Price unchecked")))) : null));
   const modelCards = exact.models.map((model) =>
     node("article", {class: "record"}, node("strong", {class: "mono"}, model.provider + " / " + model.model),
       model.routes.map((route) => {
@@ -558,6 +633,9 @@ function exactPoolSection(pool) {
             " · " + route.successes + " / " + route.attempts + " successful attempts"),
           node("p", {}, "Local quota: " + limit(quota.minute_used, quota.rpm) + " per minute · " +
             limit(quota.day_used, quota.rpd) + " per day"),
+          route.provider_limits ? node("p", {}, "Provider cap: " + route.provider_limits.concurrency +
+            " concurrent requests" + (route.provider_limits.rpm ? " · " + route.provider_limits.rpm + " RPM" : "") +
+            (route.provider_limits.rpd ? " · " + route.provider_limits.rpd + " RPD" : "")) : null,
           quota.retry_until * 1000 > Date.now()
             ? node("p", {}, "Provider retry after " + timeText(quota.retry_until, true)) : null,
           Object.keys(route.provider_quota).length ? node("p", {}, "Reported quota: " +
@@ -641,7 +719,7 @@ function renderPool(message = "", kind = "") {
     node("p", {}, "The demo uses simulated Claude Code and Codex supervisors plus these mock workers."),
     node("div", {class: "agent-chips"}, pool.mock_workers.map((worker) =>
       node("div", {class: "agent-chip"}, node("strong", {}, worker.name), badge("mock")))));
-  $("pool-content").replaceChildren(node("div", {class: "pool-stack"}, agents, gateway, mocks));
+  $("pool-content").replaceChildren(node("div", {class: "pool-stack"}, onboardingSection(), agents, gateway, mocks));
 }
 
 function readDraft() {
@@ -745,7 +823,8 @@ $("objective-form").addEventListener("submit", async (event) => {
   fail($("form-error"));
   updateForm();
   try {
-    const {id} = await api("/runs", "POST", {objective, mode, approve_cost: $("approve-cost").checked});
+    const {id} = await api("/runs", "POST", {objective, mode, approve_cost: $("approve-cost").checked,
+      workers: Number(event.currentTarget.elements.workers.value)});
     $("objective").value = "";
     $("approve-cost").checked = false;
     store.filter = "all";
@@ -814,6 +893,20 @@ $("pool-content").addEventListener("click", async (event) => {
     store.draft.push({id: "", route: store.pool.gateway.routes[0], capabilities: [], priority: 0, enabled: true});
     renderPool();
     $("worker-form").querySelector(".worker-fields:last-child [name=id]").focus();
+  } else if (action === "check-keyless" || action === "hosted-trial") {
+    control.disabled = true;
+    try {
+      if (action === "check-keyless") {
+        store.onboarding = await api("/onboarding/check", "POST", {});
+        renderPool();
+      } else {
+        store.onboarding.trial = await api("/onboarding/trial", "POST", {workers: Number($("trial-limit").value)});
+        renderPool();
+        watchHostedTrial();
+      }
+    } catch (error) {
+      renderPool(error.message, "error");
+    }
   } else if (action === "catalog" || action === "benchmark") {
     control.disabled = true;
     control.textContent = action === "benchmark" ? "Benchmarking…" : "Refreshing…";
@@ -829,7 +922,31 @@ $("pool-content").addEventListener("click", async (event) => {
     }
   }
 });
+async function watchHostedTrial() {
+  if (store.page !== "pool") return;
+  try {
+    store.onboarding = await api("/onboarding");
+    renderPool();
+    if (store.onboarding.trial.state === "benchmarking") setTimeout(watchHostedTrial, 1800);
+  } catch (error) {
+    renderPool(error.message, "error");
+  }
+}
 $("pool-content").addEventListener("submit", async (event) => {
+  if (event.target.matches(".credential-form")) {
+    event.preventDefault();
+    const {gateway} = event.target.dataset;
+    const input = event.target.elements.credential;
+    const request = api("/onboarding/credential", "PUT", {gateway, credential: input.value});
+    input.value = "";
+    try {
+      store.onboarding = await request;
+      renderPool("Session token updated. Check connections to verify access.", "success");
+    } catch (error) {
+      renderPool(error.message, "error");
+    }
+    return;
+  }
   if (!event.target.matches("#worker-form")) return;
   event.preventDefault();
   const submit = event.target.querySelector("[type=submit]");

@@ -51,9 +51,15 @@
             <fieldset class="segmented">
               <legend class="sr-only">Execution mode</legend>
               <label><input type="radio" name="mode" value="demo" checked><span>Demo</span></label>
+              <label><input type="radio" name="mode" value="hosted" id="hosted-option" disabled><span>Hosted free</span></label>
               <label><input type="radio" name="mode" value="live" id="live-option" disabled><span>Live</span></label>
             </fieldset>
             <p class="mode-note" id="mode-note">Mock agents build a worksheet for your objective. No credentials needed.</p>
+            <label class="approval">Worker limit
+              <select name="workers" aria-label="Worker limit">
+                <option>10</option><option>25</option><option>50</option><option>100</option>
+              </select>
+            </label>
             <label class="approval" id="cost-label" hidden><input type="checkbox" id="approve-cost"> I approve potential supervisor charges for this run.</label>
             <button class="button button-primary" type="submit" id="start-run"><span aria-hidden="true">▷</span> Start demo run</button>
           </div>

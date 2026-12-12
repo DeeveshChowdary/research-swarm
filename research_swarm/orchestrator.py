@@ -7,13 +7,14 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
-from . import experiment
+from . import experiment, remote_trial
 from .agents import Agents
 from .config import capabilities, load_config
 from .gateways import identity
+from .inference import require_remote_config
 from .model import SUPERVISORS, SwarmError, Unavailable, canonical, digest, require, validate_plan, validate_review, validate_spec
 from .pool import ModelPool
-from .runtime import Docker, capture_files, workspace, write_files
+from .runtime import Docker, capture_files, worker_capacity, workspace, write_files
 from .store import Store
 from .supervisors import require_auth
 from .verification import ModelOpinion, ReportStore, Sandbox
@@ -79,11 +80,15 @@ class Orchestrator:
         config = load_config(raw_config, fixture=fixture, allow_paid=allow_paid)
         config["verification_protocol"] = 1
         require(not config["omniroute"], "Legacy OmniRoute combos are not safe for exact attribution. Migrate to gateways.")
+        if any(gateway["kind"] == "aihorde" for gateway in config["gateways"].values()):
+            require(remote_trial.matches(spec) and not config["supervisors"] and not spec["checks"],
+                    "Anonymous AI Horde is reserved for the fixed public data trial")
         for agent in config["supervisors"].values():
             if "image" in agent:
                 agent["image"] = self.docker.image_id(agent["image"])
         for gateway in config["gateways"].values():
-            gateway["image"] = self.docker.image_id(gateway["image"])
+            if "image" in gateway:
+                gateway["image"] = self.docker.image_id(gateway["image"])
         if config["verifier_image"]:
             config["verifier_image"] = self.docker.image_id(config["verifier_image"])
 
@@ -97,6 +102,7 @@ class Orchestrator:
             if record["status"] == "succeeded":
                 return
             config = record["config"]
+            require_remote_config(config)
             require(not config["supervisors"] or allow_paid, "Use --allow-paid to resume native supervisors")
             require(not config.get("omniroute"), "Legacy OmniRoute combos cannot be resumed with strict attribution")
             self.store.recover(run)
@@ -290,7 +296,8 @@ class Orchestrator:
             task_id: value for task_id in tasks
             if (value := self.store.checkpoint(run, f"output:{output_key(task_id)}")) is not None
         }
-        with ThreadPoolExecutor(max_workers=config["parallelism"]) as pool:
+        capacity = worker_capacity(config["parallelism"])
+        with ThreadPoolExecutor(max_workers=capacity) as pool:
             while len(outputs) < len(tasks):
                 history = self.store.attempts(run)
                 reliability = self.store.reliability()
@@ -299,7 +306,7 @@ class Orchestrator:
                 submitted = {}
                 exhausted = []
                 for task_id, task in tasks.items():
-                    if len(submitted) == config["parallelism"]:
+                    if len(submitted) == capacity:
                         break
                     if task_id in outputs or not set(task["depends_on"]) <= outputs.keys():
                         continue
@@ -316,7 +323,9 @@ class Orchestrator:
                     ]
                     agent = self._assign(task, config, reliability, failures, active, candidates)
                     while agent and "gateway" in agent:
-                        reservation = self.store.reserve_model(agent, 8, minimum=2)
+                        public = config["gateways"][agent["gateway"]]["kind"] == "aihorde"
+                        reservation = self.store.reserve_model(agent, 1 if public else 8, minimum=1 if public else 2,
+                                                               machine_capacity=capacity)
                         if reservation:
                             pool_limit = ready[agent["id"]]["context_limit"]
                             agent = {**agent, "request_budget": reservation[1]}

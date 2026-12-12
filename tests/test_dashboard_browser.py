@@ -163,6 +163,7 @@ class BrowserTests(unittest.TestCase):
         sample = Path(__file__).parents[1] / "examples" / "live-providers.json"
         config = json.loads(sample.read_text())
         config["gateways"]["omniroute"]["catalog_url"] = gateway + "/v1"
+        config["gateways"]["omniroute"]["simulation"] = True
         config["supervisors"] = {
             label: {"auth": "api_key", "model": "fixture", "image": "unused", "key_env": "TEST_GATEWAY"}
             for label in ("claude", "codex")
@@ -174,6 +175,14 @@ class BrowserTests(unittest.TestCase):
         page = self.browser.new_page()
         self.addCleanup(page.close)
         page.goto(address + "#pool")
+        expect(page.get_by_role("heading", name="Provider onboarding")).to_be_visible()
+        expect(page.get_by_text("remote_only", exact=True)).to_be_visible()
+        expect(page.get_by_role("combobox", name="Trial worker limit")).to_have_value("10")
+        field = page.get_by_label("omniroute gateway token")
+        field.fill("synthetic-session-token")
+        page.get_by_role("button", name="Set session token").click()
+        expect(page.get_by_text("Session token updated.", exact=False)).to_be_visible()
+        expect(field).to_have_value("")
         expect(page.get_by_text("Unchecked", exact=True)).to_be_visible()
         expect(page.get_by_text("Catalog connected", exact=True)).to_have_count(0)
         page.get_by_role("button", name="Check connections").click()
