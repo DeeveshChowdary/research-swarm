@@ -132,7 +132,28 @@ finding codes were present in every flawed science case.
 
 ### Mutation analysis
 
-MUTATION_PLACEHOLDER
+Every correct implementation was mutated by AST operators (comparison flips, arithmetic swaps, constant +/-1, and/or flips, dropped
+`not`), up to 6 per implementation with a fixed seed. An independent battery (2000 random inputs with a different salt, plus the
+exhaustive small scope, checked against the trusted oracle) separated the 90 non-equivalent mutants it killed from 5 survivors,
+which were excluded from the denominator.
+
+| Strategy | Kill rate (all) | Dev | Held-out |
+| --- | --- | --- | --- |
+| examples-only | 82.2% | 82.3% | 82.0% |
+| random-only | 100% | 100% | 100% |
+| adversarial-only | 100% | 100% | 100% |
+| full | 100% | 100% | 100% |
+
+The full pipeline missed none of the 90. Read this with care:
+
+* The mutants are mostly gross defects, so this experiment does not separate random from adversarial generation. The hand-built
+  suite does (random-only 91.7%, dev 83.3%).
+* Examples-only kills 82% because many mutations crash or change the published examples. The subtle bugs in the hand-built suite
+  all pass the examples, and examples-only detects 0% of them.
+* The battery that defines "non-equivalent" uses random and exhaustive inputs, which favours strategies that also use them. The 5
+  survivors may be real but very rare defects, or equivalent mutants.
+
+Raw rows are in `docs/verification-results/mutation.json`.
 
 ## Failures found and fixed while building this
 
