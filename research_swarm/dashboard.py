@@ -14,7 +14,7 @@ from importlib.resources import files
 from pathlib import Path, PurePosixPath
 from urllib.parse import parse_qs, urlsplit
 
-from . import algorithm_trial, demo, managed, objectives, provider_pool, remote_trial
+from . import algorithm_trial, demo, discovery, managed, objectives, provider_pool, remote_trial
 from .config import load_config
 from .gateways import credential_version, gateway_token, set_gateway_token
 from .inference import MODE
@@ -89,8 +89,6 @@ class Dashboard:
         self, root: Path, config: dict | None = None, *, allow_paid: bool = False,
         catalog_url: str | None = None, demo_delay: float = 0.9,
     ):
-        with closing(Store(root)):
-            pass
         if config is not None:
             load_config(config, fixture=not config.get("supervisors"), allow_paid=True)
         if catalog_url:
@@ -101,6 +99,10 @@ class Dashboard:
                 "Catalog URL must be an HTTP(S) endpoint ending in /v1",
             )
         self.root = root
+        # Keep the WAL open while request and job threads open and close their
+        # own connections. Concurrent last-close/first-open can stall SQLite's
+        # Unix VFS on macOS when browsers poll the dashboard.
+        self._store_anchor = Store(root)
         self.config = config
         self.allow_paid = allow_paid
         self.catalog_url = catalog_url
@@ -111,17 +113,21 @@ class Dashboard:
         self.onboarding_pool = ThreadPoolExecutor(max_workers=6, thread_name_prefix="swarm-onboarding")
         self.trial = {}
         self.algorithm_experiment = {}
+        self.discovery_experiment = {}
         self.managed = {"aihorde": remote_trial.GATEWAY, **{
             name: managed.settings(name) for name, policy in managed.SERVICES.items() if policy.get("anonymous")
         }}
         self.scanning = set()
 
     def close(self) -> None:
-        self.onboarding_pool.shutdown()
-        self.pool.shutdown()
-        for settings in [*(self.config or {}).get("gateways", {}).values(), *self.managed.values()]:
-            if "key_env" in settings:
-                set_gateway_token(settings, None)
+        try:
+            self.onboarding_pool.shutdown()
+            self.pool.shutdown()
+            for settings in [*(self.config or {}).get("gateways", {}).values(), *self.managed.values()]:
+                if "key_env" in settings:
+                    set_gateway_token(settings, None)
+        finally:
+            self._store_anchor.close()
 
     def inspect_keyless(self) -> None:
         with self.lock:
@@ -146,6 +152,7 @@ class Dashboard:
         with self.lock:
             trial = self.trial.copy()
             algorithm_experiment = self.algorithm_experiment.copy()
+            discovery_experiment = self.discovery_experiment.copy()
             configured = self.managed.copy()
             scanning = sorted(self.scanning)
         observed = provider_pool.measured_view(store, configured, self._configured_ready_workers(store))
@@ -153,6 +160,7 @@ class Dashboard:
             "inference_mode": MODE, "limits": remote_trial.LIMITS, "host_capacity": worker_capacity(100),
             "providers": provider_rows, "managed": observed, "trial": trial, "scanning": scanning,
             "algorithm_experiment": algorithm_experiment,
+            "discovery_experiment": discovery_experiment,
             "gateways": {name: {"kind": row["kind"], "credential_present": bool(gateway_token(row))}
                          for name, row in settings.items()},
             "connected_keys": [name for name, setup in configured.items() if credential_version(setup)],
@@ -282,6 +290,32 @@ class Dashboard:
             outcome = {"state": "failed", "error": "Algorithm experiment preparation failed"}
         with self.lock:
             self.algorithm_experiment = outcome
+
+    def start_discovery(self, body):
+        object_fields(body, set(), set(), "discovery acceptance")
+        with self.lock:
+            current = self.discovery_experiment
+            if current.get("state") == "retrieving" or current.get("id") in self.operations:
+                raise APIError(409, "A research discovery experiment is already in progress")
+            self.discovery_experiment = {"state": "retrieving"}
+            self.onboarding_pool.submit(self._prepare_discovery, self.managed.copy())
+        return {"state": "retrieving"}
+
+    def _prepare_discovery(self, settings):
+        try:
+            with closing(Store(self.root)) as store:
+                corpus = discovery.retrieve()
+                config, lanes = provider_pool.discovery_configuration(store, settings)
+                run = Orchestrator(store).start(discovery.spec(corpus, lanes), config, fixture=True)
+            self._queue(run, "execute")
+            outcome = {"state": "queued", "id": run}
+        except (SwarmError, OSError, ValueError) as exc:
+            outcome = {"state": "failed", "error": str(exc)}
+        except Exception:
+            LOG.exception("Discovery experiment preparation failed")
+            outcome = {"state": "failed", "error": "Research discovery preparation failed"}
+        with self.lock:
+            self.discovery_experiment = outcome
 
     def _live_config(self, store: Store) -> dict:
         require(self.config is not None, "Start the dashboard with --config to connect live providers")
@@ -425,9 +459,12 @@ class Dashboard:
             "last_replay": last_replay, "operation_error": last_operation_error,
             "events": events, "cursor": events[-1]["seq"] if events else after,
             "metrics": store.run_metrics(run),
+            "discovery_report": bool(hashes) and discovery.matches(record["spec"]),
+            "literature_snapshot": discovery.matches(record["spec"]),
         }
 
-    def artifact(self, store: Store, record: dict, name: str) -> dict:
+    @staticmethod
+    def artifact(store: Store, record: dict, name: str) -> dict:
         name = artifact_path(name)
         require(record["status"] == "succeeded", "Artifacts are available after successful publication")
         if name not in record["spec"]["outputs"]:
@@ -647,6 +684,8 @@ def make_server(dashboard: Dashboard, port: int) -> ThreadingHTTPServer:
                     self._json(202, dashboard.start_public_trial(self._body()))
                 elif self.command == "POST" and path in ("/api/onboarding/algorithm-trial", "/api/onboarding/algorithm-benchmark"):
                     self._json(202, dashboard.start_algorithm_experiment(self._body(), run=path.endswith("-trial")))
+                elif self.command == "POST" and path == "/api/onboarding/discovery":
+                    self._json(202, dashboard.start_discovery(self._body()))
                 elif self.command == "PUT" and path == "/api/pool/workers":
                     self._json(200, dashboard.save_workers(store, self._body()))
                 elif self.command == "POST" and path == "/api/pool/catalog":
@@ -659,7 +698,7 @@ def make_server(dashboard: Dashboard, port: int) -> ThreadingHTTPServer:
                     self._run_endpoint(dashboard, store, request)
 
         def _run_endpoint(self, service: Dashboard, store: Store, request) -> None:
-            match = re.fullmatch(r"/api/runs/([0-9a-f]{16})(?:/(artifact|resume|replay))?", request.path)
+            match = re.fullmatch(r"/api/runs/([0-9a-f]{16})(?:/(artifact|discovery|literature|resume|replay))?", request.path)
             if not match:
                 raise APIError(404, "Page or API endpoint not found")
             run, action = match.groups()
@@ -679,6 +718,18 @@ def make_server(dashboard: Dashboard, port: int) -> ThreadingHTTPServer:
                                filename=PurePosixPath(artifact["name"]).name)
                 else:
                     self._json(200, artifact)
+            elif self.command == "GET" and action == "discovery":
+                if not discovery.matches(record["spec"]):
+                    raise APIError(404, "Research discovery report not found")
+                outputs = {name: service.artifact(store, record, name)["content"]
+                           for name in record["spec"]["outputs"]}
+                self._send(200, discovery.report(record["spec"], outputs).encode(), "text/plain; charset=utf-8",
+                           filename="research-opportunities.md" if query.get("download") == ["1"] else None)
+            elif self.command == "GET" and action == "literature":
+                if not discovery.matches(record["spec"]):
+                    raise APIError(404, "Literature snapshot not found")
+                corpus = json.loads(record["spec"]["inputs"][discovery.CORPUS])
+                self._json(200, corpus)
             elif self.command == "POST" and action in ("replay", "resume"):
                 self._json(202, service.action(store, record, action, self._body()))
             else:

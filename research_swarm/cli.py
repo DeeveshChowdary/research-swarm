@@ -6,7 +6,7 @@ import os
 import sys
 from pathlib import Path
 
-from . import demo, experiment, remote_trial
+from . import demo, discovery, experiment, remote_trial
 from .config import load_config
 from .model import SwarmError, canonical
 from .orchestrator import Orchestrator
@@ -53,6 +53,9 @@ def main(argv: list[str] | None = None) -> int:
     algorithm.add_argument("--workers", type=int, choices=remote_trial.LIMITS, default=10)
     recorded = commands.add_parser("algorithm-evidence", help="Reverify attributable solutions from settled coding trials")
     recorded.add_argument("runs", nargs="+")
+    commands.add_parser("discovery-trial", help="Retrieve literature and run the bounded research discovery acceptance")
+    discovery_report = commands.add_parser("discovery-report", help="Render the cited report from a verified discovery run")
+    discovery_report.add_argument("run_id")
 
     from .verification.cli import add_parser as add_verify_parser, run as run_verify
 
@@ -81,7 +84,25 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         store = Store(args.state_dir)
         swarm = Orchestrator(store)
-        if args.command == "algorithm-evidence":
+        if args.command == "discovery-trial":
+            from . import managed, provider_pool
+
+            providers = {name: managed.settings(name) for name, policy in managed.SERVICES.items()
+                         if policy.get("anonymous")}
+            raw, lanes = provider_pool.discovery_configuration(store, providers)
+            run_id = swarm.start(discovery.spec(discovery.retrieve(), lanes), raw, fixture=True)
+            print(canonical({"run": run_id, "event": "run_created"}), file=sys.stderr, flush=True)
+            swarm.resume(run_id)
+            print(canonical(swarm.status(run_id)))
+        elif args.command == "discovery-report":
+            from .dashboard import Dashboard
+            from .model import require
+
+            run = store.run(args.run_id)
+            require(discovery.matches(run["spec"]), "Run is not a research discovery experiment")
+            outputs = {name: Dashboard.artifact(store, run, name)["content"] for name in run["spec"]["outputs"]}
+            print(discovery.report(run["spec"], outputs), end="")
+        elif args.command == "algorithm-evidence":
             from .algorithm_trial import verify_recorded
 
             result = verify_recorded(store, args.runs)

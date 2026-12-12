@@ -396,10 +396,17 @@ function markdown(text) {
 }
 
 function artifactsView(run) {
-  if (!run.artifacts.length) return empty("Verified artifacts appear after publication.");
+  const literature = run.literature_snapshot ? node("a", {href: "/api/runs/" + run.id + "/literature",
+    target: "_blank", rel: "noopener"}, "Open retrieved literature snapshot") : null;
+  if (!run.artifacts.length) return node("div", {}, literature, empty("Verified artifacts appear after publication."));
   const file = store.file;
   const artifact = store.artifact;
   return node("div", {},
+    literature,
+    run.discovery_report ? node("div", {class: "row"},
+      node("a", {class: "button button-primary", href: "/api/runs/" + run.id + "/discovery",
+        target: "_blank", rel: "noopener"}, "Open cited opportunity report"),
+      node("a", {href: "/api/runs/" + run.id + "/discovery?download=1"}, "Download Markdown")) : null,
     node("div", {class: "file-list", role: "group", "aria-label": "Published files"},
       run.artifacts.map(({name}) => node("button", {type: "button", "data-file": name,
         "aria-pressed": String(name === file)}, name))),
@@ -619,6 +626,13 @@ function onboardingSection() {
     codingTrial.state === "benchmarking" ? notice("Checking reachable coding and tool routes…") : null,
     codingTrial.state === "queued" ? node("a", {href: "#run/" + codingTrial.id}, "Open algorithm experiment") : null,
     codingTrial.error ? notice(codingTrial.error, "error") : null,
+    data.discovery_experiment ? node("div", {class: "row"},
+      button("Run research discovery acceptance", "discovery", "primary",
+        {disabled: data.discovery_experiment.state === "retrieving"}),
+      data.discovery_experiment.state === "retrieving" ? notice("Retrieving published literature…") : null,
+      data.discovery_experiment.state === "queued" ?
+        node("a", {href: "#run/" + data.discovery_experiment.id}, "Open research discovery run") : null,
+      data.discovery_experiment.error ? notice(data.discovery_experiment.error, "error") : null) : null,
     node("div", {class: "provider-grid"}, data.providers.filter((row) => row.action === "keyless").map(providerRow)),
     heading("Accounts and API keys"),
     node("p", {}, "Provider keys stay in this dashboard process until restart. Connecting checks the account, benchmarks " +
@@ -949,7 +963,7 @@ $("pool-content").addEventListener("click", async (event) => {
     store.draft.push({id: "", route: store.pool.gateway.routes[0], capabilities: [], priority: 0, enabled: true});
     renderPool();
     $("worker-form").querySelector(".worker-fields:last-child [name=id]").focus();
-  } else if (action === "check-keyless" || action === "hosted-trial" || action.startsWith("algorithm-")) {
+  } else if (action === "check-keyless" || action === "hosted-trial" || action === "discovery" || action.startsWith("algorithm-")) {
     control.disabled = true;
     try {
       if (action === "check-keyless") {
@@ -958,6 +972,10 @@ $("pool-content").addEventListener("click", async (event) => {
         watchHostedTrial();
       } else if (action === "hosted-trial") {
         store.onboarding.trial = await api("/onboarding/trial", "POST", {workers: Number($("trial-limit").value)});
+        renderPool();
+        watchHostedTrial();
+      } else if (action === "discovery") {
+        store.onboarding.discovery_experiment = await api("/onboarding/discovery", "POST", {});
         renderPool();
         watchHostedTrial();
       } else {
@@ -992,7 +1010,8 @@ $("pool-content").addEventListener("click", async (event) => {
   }
 });
 function onboardingBusy(state) {
-  return state.scanning.length || state.trial.state === "benchmarking" || state.algorithm_experiment?.state === "benchmarking";
+  return state.scanning.length || state.trial.state === "benchmarking" ||
+    state.algorithm_experiment?.state === "benchmarking" || state.discovery_experiment?.state === "retrieving";
 }
 
 async function watchHostedTrial() {

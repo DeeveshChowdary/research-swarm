@@ -1,0 +1,639 @@
+{
+  "capacity": {
+    "final_coding": {
+      "available_worker_slots": 2,
+      "distinct_models": 5,
+      "providers": {
+        "aihorde": 1,
+        "kilo-gateway": 1
+      },
+      "verified_models": 6
+    },
+    "final_keyless": {
+      "available_worker_slots": 2,
+      "distinct_models": 15,
+      "providers": {
+        "aihorde": 1,
+        "kilo-gateway": 1
+      },
+      "verified_models": 27
+    },
+    "initial_keyless": {
+      "available_worker_slots": 2,
+      "distinct_models": 15,
+      "providers": {
+        "aihorde": 1,
+        "kilo-gateway": 1
+      }
+    }
+  },
+  "checks": {
+    "adversarial_false_acceptances": 0,
+    "automated_passed": 105,
+    "browser_api_parallel_passed": 72
+  },
+  "date": "2026-12-12",
+  "decision": "NO-GO",
+  "historical_and_current_verification": {
+    "candidates": [
+      {
+        "artifact_sha256": "cf776897383a8cab82bcc8ea577b328f73e61928b3473e1e822d9b7d1424d74d",
+        "attempt": 1,
+        "model": "Qwen/Qwen3.8-Flash-Next",
+        "provider": "aihorde",
+        "scientific_status": "rejected",
+        "source_run": "b970863b9860447f",
+        "task": "candidate-01"
+      },
+      {
+        "artifact_sha256": "1fa04ac5c87b73572f260f87225ad81680ffe533bdc97e30bca64f5047bee995",
+        "attempt": 3,
+        "model": "Qwen/Qwen4-35B-A3B",
+        "provider": "aihorde",
+        "scientific_status": "verified",
+        "source_run": "b970863b9860447f",
+        "task": "candidate-02"
+      },
+      {
+        "artifact_sha256": "29e5d584fc50c356e12513425b885ee0f46630061270a8fb54bbba94acb43be6",
+        "attempt": 1,
+        "model": "koboldcpp/debug-Gemma-4-E2B-it-ARA-Abliterated.i1",
+        "provider": "aihorde",
+        "scientific_status": "verified",
+        "source_run": "b970863b9860447f",
+        "task": "candidate-05"
+      },
+      {
+        "artifact_sha256": "3a8d81e68c9762354fba743c2f4b809aaeea49d0dedf1706469a2c49b583227b",
+        "attempt": 1,
+        "model": "gpt-6-luna-classic",
+        "provider": "pollinations",
+        "scientific_status": "verified",
+        "source_run": "e50494ff0d394524",
+        "task": "candidate-02"
+      },
+      {
+        "artifact_sha256": "f90e64a89ac3088e08b0eb470f78aed8fa932a624acac4c4bda93d1cf08d594f",
+        "attempt": 1,
+        "model": "Qwen/Qwen3.8-Flash-Next",
+        "provider": "aihorde",
+        "scientific_status": "rejected",
+        "source_run": "e50494ff0d394524",
+        "task": "candidate-01"
+      },
+      {
+        "artifact_sha256": "3efb32e912c6cb5a60edb5cc6cca6d0053a2abab4499109e2eef2566144e56be",
+        "attempt": 3,
+        "model": "gpt-6-luna-classic",
+        "provider": "pollinations",
+        "scientific_status": "verified",
+        "source_run": "e50494ff0d394524",
+        "task": "candidate-01"
+      },
+      {
+        "artifact_sha256": "cd81912f8cd69605ba1154ccc7480694daf70aa922b7841c6dee3e298dab931f",
+        "attempt": 1,
+        "model": "gpt-6-luna-classic",
+        "provider": "pollinations",
+        "scientific_status": "rejected",
+        "source_run": "ed7ff0bee7f440fe",
+        "task": "candidate-02"
+      },
+      {
+        "artifact_sha256": "84c1be8a8c185efcee98bfdb19b70d52f495e22ac9e82a0d3d42cdba689544fd",
+        "attempt": 1,
+        "model": "Qwen/Qwen3.8-Flash-Next",
+        "provider": "aihorde",
+        "scientific_status": "verified",
+        "source_run": "ed7ff0bee7f440fe",
+        "task": "candidate-01"
+      }
+    ],
+    "id": "algorithm-evidence-fc89b51538b4df3d",
+    "replay_sha256": "99253ac56a7386eb9437d3abb392450c910ae180fc44d78170d9fed67615a250",
+    "summary": {
+      "assurance": "exhaustive",
+      "contracts": [
+        "code_correctness"
+      ],
+      "counterexamples": 5,
+      "disagreements": [],
+      "evidence_quality": "strong",
+      "reproducibility": [
+        "matched"
+      ],
+      "revision_rounds": 0,
+      "status": "verified",
+      "tests_failed": 0,
+      "tests_passed": 5745,
+      "unresolved": [],
+      "unresolved_claims": []
+    }
+  },
+  "inference_mode": "remote_only",
+  "paid_fallback": false,
+  "recovery": {
+    "attempts": [
+      {
+        "number": 1,
+        "status": "passed",
+        "task": "benchmark"
+      },
+      {
+        "number": 1,
+        "status": "unavailable",
+        "task": "moments"
+      },
+      {
+        "number": 2,
+        "status": "interrupted",
+        "task": "moments"
+      },
+      {
+        "number": 3,
+        "status": "passed",
+        "task": "moments"
+      },
+      {
+        "number": 1,
+        "status": "passed",
+        "task": "spread"
+      }
+    ],
+    "id": "b561cf90c37e4813",
+    "mode": "mock workload, real process SIGKILL",
+    "status": "succeeded"
+  },
+  "runs": {
+    "027e21c888d24be6": {
+      "attempts": [
+        {
+          "error": "Expected a bounded JSON completion",
+          "identity": {
+            "gateway": "kilo-gateway",
+            "model": "nvidia/nemotron-3.5-lightning:free",
+            "provider": "kilo-gateway",
+            "route": "nvidia/nemotron-3.5-lightning:free"
+          },
+          "number": 1,
+          "status": "failed",
+          "task": "propose-cache"
+        },
+        {
+          "error": "Expected a bounded JSON completion",
+          "identity": {
+            "gateway": "kilo-gateway",
+            "model": "nvidia/nemotron-3.5-lightning:free",
+            "provider": "kilo-gateway",
+            "route": "nvidia/nemotron-3.5-lightning:free"
+          },
+          "number": 2,
+          "status": "failed",
+          "task": "propose-cache"
+        },
+        {
+          "error": "Expected a bounded JSON completion",
+          "identity": {
+            "gateway": "kilo-gateway",
+            "model": "nvidia/nemotron-3.5-lightning:free",
+            "provider": "kilo-gateway",
+            "route": "nvidia/nemotron-3.5-lightning:free"
+          },
+          "number": 3,
+          "status": "failed",
+          "task": "propose-cache"
+        },
+        {
+          "error": "Gateway request timed out",
+          "identity": {
+            "gateway": "kilo-gateway",
+            "model": "recursive/flint-v1.1:free",
+            "provider": "kilo-gateway",
+            "route": "recursive/flint-v1.1:free"
+          },
+          "number": 1,
+          "status": "unavailable",
+          "task": "propose-decoding"
+        }
+      ],
+      "error": "Retry budget exhausted for: propose-cache",
+      "metrics": {
+        "calls": 4,
+        "elapsed_seconds": 73.37,
+        "failed_calls": 1,
+        "models": [
+          "nvidia/nemotron-3.5-lightning:free"
+        ],
+        "peak_verified_api_concurrency": 1,
+        "providers": [
+          "kilo-gateway"
+        ],
+        "reported_tokens": 7169,
+        "retries": 2
+      },
+      "objective": "Discover promising, underexplored research problems in LLM inference efficiency.",
+      "status": "failed"
+    },
+    "b970863b9860447f": {
+      "attempts": [
+        {
+          "error": null,
+          "identity": {
+            "gateway": "aihorde",
+            "model": "Qwen/Qwen3.8-Flash-Next",
+            "provider": "aihorde",
+            "route": "Qwen/Qwen3.8-Flash-Next"
+          },
+          "number": 1,
+          "status": "passed",
+          "task": "candidate-01"
+        },
+        {
+          "error": "Expected a bounded JSON completion",
+          "identity": {
+            "gateway": "kilo-gateway",
+            "model": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+            "provider": "kilo-gateway",
+            "route": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"
+          },
+          "number": 1,
+          "status": "failed",
+          "task": "candidate-02"
+        },
+        {
+          "error": "Expected one JSON document in the completion",
+          "identity": {
+            "gateway": "aihorde",
+            "model": "Qwen/Qwen3.8-Flash-Next",
+            "provider": "aihorde",
+            "route": "Qwen/Qwen3.8-Flash-Next"
+          },
+          "number": 2,
+          "status": "failed",
+          "task": "candidate-02"
+        },
+        {
+          "error": null,
+          "identity": {
+            "gateway": "aihorde",
+            "model": "Qwen/Qwen4-35B-A3B",
+            "provider": "aihorde",
+            "route": "Qwen/Qwen4-35B-A3B"
+          },
+          "number": 3,
+          "status": "passed",
+          "task": "candidate-02"
+        },
+        {
+          "error": "Expected a bounded JSON completion",
+          "identity": {
+            "gateway": "kilo-gateway",
+            "model": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+            "provider": "kilo-gateway",
+            "route": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"
+          },
+          "number": 1,
+          "status": "failed",
+          "task": "candidate-03"
+        },
+        {
+          "error": "Gateway request timed out",
+          "identity": {
+            "gateway": "kilo-gateway",
+            "model": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+            "provider": "kilo-gateway",
+            "route": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"
+          },
+          "number": 2,
+          "status": "unavailable",
+          "task": "candidate-03"
+        },
+        {
+          "error": "Expected one JSON document in the completion",
+          "identity": {
+            "gateway": "aihorde",
+            "model": "Qwen/Qwen4-35B-A3B",
+            "provider": "aihorde",
+            "route": "Qwen/Qwen4-35B-A3B"
+          },
+          "number": 3,
+          "status": "failed",
+          "task": "candidate-03"
+        },
+        {
+          "error": "Expected one JSON document in the completion",
+          "identity": {
+            "gateway": "aihorde",
+            "model": "koboldcpp/Qwen4-35B-A3B",
+            "provider": "aihorde",
+            "route": "koboldcpp/Qwen4-35B-A3B"
+          },
+          "number": 1,
+          "status": "failed",
+          "task": "candidate-04"
+        },
+        {
+          "error": "Expected one JSON document in the completion",
+          "identity": {
+            "gateway": "aihorde",
+            "model": "Qwen/Qwen3.8-Flash-Next",
+            "provider": "aihorde",
+            "route": "Qwen/Qwen3.8-Flash-Next"
+          },
+          "number": 2,
+          "status": "failed",
+          "task": "candidate-04"
+        },
+        {
+          "error": "Gateway request timed out",
+          "identity": {
+            "gateway": "kilo-gateway",
+            "model": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+            "provider": "kilo-gateway",
+            "route": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"
+          },
+          "number": 3,
+          "status": "unavailable",
+          "task": "candidate-04"
+        },
+        {
+          "error": null,
+          "identity": {
+            "gateway": "aihorde",
+            "model": "koboldcpp/debug-Gemma-4-E2B-it-ARA-Abliterated.i1",
+            "provider": "aihorde",
+            "route": "koboldcpp/debug-Gemma-4-E2B-it-ARA-Abliterated.i1"
+          },
+          "number": 1,
+          "status": "passed",
+          "task": "candidate-05"
+        }
+      ],
+      "error": "Retry budget exhausted for: candidate-03, candidate-04",
+      "metrics": {
+        "calls": 11,
+        "elapsed_seconds": 165.28,
+        "failed_calls": 2,
+        "models": [
+          "Qwen/Qwen3.8-Flash-Next",
+          "Qwen/Qwen4-35B-A3B",
+          "koboldcpp/Qwen4-35B-A3B",
+          "koboldcpp/debug-Gemma-4-E2B-it-ARA-Abliterated.i1",
+          "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"
+        ],
+        "peak_verified_api_concurrency": 2,
+        "providers": [
+          "aihorde",
+          "kilo-gateway"
+        ],
+        "reported_tokens": 10616,
+        "retries": 6
+      },
+      "objective": "Compare independent implementations of bounded sequence algorithms.",
+      "status": "failed"
+    },
+    "e50494ff0d394524": {
+      "attempts": [
+        {
+          "error": null,
+          "identity": {
+            "gateway": "aihorde",
+            "model": "Qwen/Qwen3.8-Flash-Next",
+            "provider": "aihorde",
+            "route": "Qwen/Qwen3.8-Flash-Next"
+          },
+          "number": 1,
+          "status": "passed",
+          "task": "candidate-01"
+        },
+        {
+          "error": "Expected one JSON document in the completion",
+          "identity": {
+            "gateway": "aihorde",
+            "model": "Qwen/Qwen3.8-Flash-Next",
+            "provider": "aihorde",
+            "route": "Qwen/Qwen3.8-Flash-Next"
+          },
+          "number": 2,
+          "status": "failed",
+          "task": "candidate-01"
+        },
+        {
+          "error": null,
+          "identity": {
+            "gateway": "pollinations",
+            "model": "gpt-6-luna-classic",
+            "provider": "pollinations",
+            "route": "openai-fast"
+          },
+          "number": 3,
+          "status": "passed",
+          "task": "candidate-01"
+        },
+        {
+          "error": null,
+          "identity": {
+            "gateway": "pollinations",
+            "model": "gpt-6-luna-classic",
+            "provider": "pollinations",
+            "route": "openai-fast"
+          },
+          "number": 1,
+          "status": "passed",
+          "task": "candidate-02"
+        }
+      ],
+      "error": null,
+      "metrics": {
+        "calls": 4,
+        "elapsed_seconds": 57.9,
+        "failed_calls": 0,
+        "models": [
+          "Qwen/Qwen3.8-Flash-Next",
+          "gpt-6-luna-classic"
+        ],
+        "peak_verified_api_concurrency": 2,
+        "providers": [
+          "aihorde",
+          "pollinations"
+        ],
+        "reported_tokens": 2837,
+        "retries": 2
+      },
+      "objective": "Compare independent implementations of bounded sequence algorithms.",
+      "status": "succeeded"
+    },
+    "f3e8208ec8e044fc": {
+      "attempts": [
+        {
+          "error": "The model reached its completion token limit before finishing the discovery assignment",
+          "identity": {
+            "gateway": "kilo-gateway",
+            "model": "nvidia/nemotron-3.5-lightning:free",
+            "provider": "kilo-gateway",
+            "route": "nvidia/nemotron-3.5-lightning:free"
+          },
+          "number": 1,
+          "status": "failed",
+          "task": "propose-cache"
+        },
+        {
+          "error": "The model reached its completion token limit before finishing the discovery assignment",
+          "identity": {
+            "gateway": "kilo-gateway",
+            "model": "nvidia/nemotron-3.5-lightning:free",
+            "provider": "kilo-gateway",
+            "route": "nvidia/nemotron-3.5-lightning:free"
+          },
+          "number": 2,
+          "status": "failed",
+          "task": "propose-cache"
+        },
+        {
+          "error": "The model reached its completion token limit before finishing the discovery assignment",
+          "identity": {
+            "gateway": "kilo-gateway",
+            "model": "nvidia/nemotron-3.5-lightning:free",
+            "provider": "kilo-gateway",
+            "route": "nvidia/nemotron-3.5-lightning:free"
+          },
+          "number": 3,
+          "status": "failed",
+          "task": "propose-cache"
+        },
+        {
+          "error": "Gateway request timed out",
+          "identity": {
+            "gateway": "kilo-gateway",
+            "model": "recursive/flint-v1.1:free",
+            "provider": "kilo-gateway",
+            "route": "recursive/flint-v1.1:free"
+          },
+          "number": 1,
+          "status": "unavailable",
+          "task": "propose-decoding"
+        }
+      ],
+      "error": "Retry budget exhausted for: propose-cache",
+      "metrics": {
+        "calls": 4,
+        "elapsed_seconds": 116.65,
+        "failed_calls": 1,
+        "models": [
+          "nvidia/nemotron-3.5-lightning:free"
+        ],
+        "peak_verified_api_concurrency": 1,
+        "providers": [
+          "kilo-gateway"
+        ],
+        "reported_tokens": 11404,
+        "retries": 2
+      },
+      "objective": "Discover promising, underexplored research problems in LLM inference efficiency.",
+      "status": "failed"
+    }
+  },
+  "search": {
+    "record_types": {
+      "preprint": 18,
+      "proceedings-article": 10
+    },
+    "searches": [
+      {
+        "endpoint": "https://export.arxiv.org/api/query",
+        "ids": [
+          "2611.05611",
+          "2612.01605",
+          "2612.13901",
+          "2611.38572",
+          "2310.18813"
+        ],
+        "query": "all:\"speculative decoding\" AND (all:\"serving\" OR all:\"batching\")",
+        "response_sha256": "64ed0b70a00c5ca54d19126e2ce825a59ce4546d79aee690e425a94488bdf7c6",
+        "stage": "proposal",
+        "track": "decoding"
+      },
+      {
+        "endpoint": "https://export.arxiv.org/api/query",
+        "ids": [
+          "2611.05611",
+          "2612.13901",
+          "2610.13708",
+          "2609.22098",
+          "2512.22420"
+        ],
+        "query": "all:\"speculative decoding\" AND (all:\"adaptive\" OR all:\"load\" OR all:\"tail latency\")",
+        "response_sha256": "95735cbccd6457b0b76260d4f131543b9673b5d9216b83a24709aa741bc7eaad",
+        "stage": "review",
+        "track": "decoding"
+      },
+      {
+        "endpoint": "https://api.crossref.org/works",
+        "ids": [
+          "10.1145/3772052.3772239",
+          "10.1109/icassp55912.2026.11463423",
+          "10.1145/3676536.3676659",
+          "10.1109/isdfs69419.2026.11459120",
+          "10.1145/3833142.3833177"
+        ],
+        "query": "adaptive speculative decoding large language model serving load acceptance",
+        "response_sha256": "ff0416fd2c2795bb4c7ef0636e0edffec4921e9d5ebae1d2995202d1bbe367d7",
+        "stage": "review",
+        "track": "decoding"
+      },
+      {
+        "endpoint": "https://export.arxiv.org/api/query",
+        "ids": [
+          "2509.16857",
+          "2605.17613",
+          "2410.03065",
+          "2604.03143",
+          "2611.40264"
+        ],
+        "query": "all:\"KV cache\" AND (all:\"prefix caching\" OR all:\"disaggregated serving\")",
+        "response_sha256": "a571b48bfdaf3a73f346f991c9bf52254d4a35e6fbef11845de8789d5b480863",
+        "stage": "proposal",
+        "track": "cache"
+      },
+      {
+        "endpoint": "https://export.arxiv.org/api/query",
+        "ids": [
+          "2605.09649",
+          "2606.03928",
+          "2607.28150",
+          "2512.14946",
+          "2501.06807"
+        ],
+        "query": "all:\"KV cache\" AND (all:\"eviction\" OR all:\"multi-tenant\" OR all:\"cache transfer\")",
+        "response_sha256": "19784fc0a37c1e37329a5c0b1276baebe4af07a7a40e70d29653150b0375db57",
+        "stage": "review",
+        "track": "cache"
+      },
+      {
+        "endpoint": "https://api.crossref.org/works",
+        "ids": [
+          "10.1145/3770743.3804204",
+          "10.5220/0014920900004039",
+          "10.18653/2026.findings-aacl.155",
+          "10.18653/2026.emnlp-main.1196",
+          "10.1109/infocom55648.2025.11044533"
+        ],
+        "query": "large language model serving KV cache prefix reuse eviction disaggregated inference",
+        "response_sha256": "3856913a09e57cb36a55e7e8694eccb9a12a2add2dbf922140fee9a5b7233bd6",
+        "stage": "review",
+        "track": "cache"
+      }
+    ],
+    "unique_records": 28
+  },
+  "supervisors": {
+    "claude": {
+      "inference": "unverified under zero-cost policy",
+      "login": "authenticated"
+    },
+    "codex": {
+      "inference": "unverified under zero-cost policy",
+      "login": "authenticated"
+    }
+  }
+}

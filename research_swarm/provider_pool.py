@@ -72,6 +72,28 @@ def canonical_model(model):
     return aliases.get(plain.casefold(), plain.casefold())
 
 
+def discovery_configuration(store, settings):
+    raw = configuration(store, settings, limit=10)
+    groups = {}
+    models = set()
+    for worker in raw["workers"]:
+        model = canonical_model(worker["model"])
+        if "research" in worker["capabilities"] and model not in models and store.available_model_slots(worker):
+            groups.setdefault(worker["provider"], []).append(worker)
+            models.add(model)
+    if len(groups) == 1:
+        # A single provider can still supply two independent model identities,
+        # within its shared quota and concurrency limits.
+        groups = {worker["id"]: [worker] for group in groups.values() for worker in group}
+    buckets = [[], []]
+    for i, group in enumerate(groups.values()):
+        buckets[i % 2].extend(group)
+    selected = buckets[0] + buckets[1]
+    raw["workers"] = selected
+    raw["gateways"] = {worker["gateway"]: settings[worker["gateway"]] for worker in selected}
+    return raw, [[worker["id"] for worker in bucket] for bucket in buckets]
+
+
 def algorithm_candidates(store, settings, *, eligible=False):
     measured = store.benchmarks()
     for name, config in settings.items():

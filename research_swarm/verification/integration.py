@@ -27,6 +27,8 @@ TRUSTED_FIELDS = {
 def contract_name(check: dict) -> str:
     if check["kind"] in ("code", "bounded_algorithm"):
         return "code_correctness"
+    if check["kind"] == "literature_discovery":
+        return "reference_integrity"
     if check["artifact_kind"] == "reproduction":
         return "experimental_reproducibility"
     return ARTIFACT_CONTRACTS[ARTIFACT_KINDS[check["artifact_kind"]]]
@@ -50,6 +52,13 @@ def validate_checks(checks, outputs: list[str], public: dict, private: dict) -> 
             object_fields(check, {"id", "kind", "output", "problem"}, set(), "bounded algorithm check")
             require(check["problem"] in PROBLEMS and check["output"].endswith(".json"),
                     "Bounded algorithm checks require a known puzzle and a JSON output")
+        elif check["kind"] == "literature_discovery":
+            from ..discovery import ASSIGNMENTS, CORPUS, parse_assignment
+
+            object_fields(check, {"id", "kind", "output"}, set(), "literature discovery check")
+            require({ASSIGNMENTS, CORPUS} <= public.keys() and check["output"] == name + ".json",
+                    "Literature check requires the retrieved corpus and matching assignment")
+            parse_assignment(public, name, outputs)
         elif check["kind"] == "code":
             object_fields(check, {"id", "kind", "output", "function", "oracle", "arguments"},
                           {"examples", "exhaustive", "support"}, "scientific code check")
@@ -212,6 +221,11 @@ def assess(spec, outputs, receipt, sandbox, challenges, *, round_number=0) -> li
             from .algorithm_check import assess as assess_algorithm
 
             reports.append(assess_algorithm(check["problem"], check["id"], outputs[check["output"]]))
+            continue
+        if check["kind"] == "literature_discovery":
+            from ..discovery import assess as assess_discovery
+
+            reports.append(assess_discovery(check, spec, outputs))
             continue
         if check["kind"] == "artifact":
             reports.append(artifact_report(check, spec, outputs[check["output"]], sandbox))

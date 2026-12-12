@@ -6,7 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Callable
 
-from . import algorithm_trial, demo, experiment, managed, objectives, remote_trial
+from . import algorithm_trial, demo, discovery, experiment, managed, objectives, remote_trial
 from .config import capabilities
 from .gateways import adapter, gateway_token
 from .model import SwarmError, Unavailable, canonical, files, require
@@ -43,6 +43,8 @@ class Agents:
         if label not in self.config["supervisors"]:
             if algorithm_trial.matches(spec):
                 return algorithm_trial.plan(spec)
+            if discovery.matches(spec):
+                return discovery.plan(spec)
             if experiment.is_trial(spec):
                 return experiment.plan(spec)
             if remote_trial.matches(spec):
@@ -67,7 +69,8 @@ class Agents:
 
     def review(self, label: str, stage: str, spec: dict, value: dict) -> dict:
         if label not in self.config["supervisors"]:
-            if experiment.is_trial(spec) or remote_trial.matches(spec) or algorithm_trial.matches(spec):
+            if (experiment.is_trial(spec) or remote_trial.matches(spec) or algorithm_trial.matches(spec)
+                    or discovery.matches(spec)):
                 approved = stage == "plan" or value["verification"]["passed"]
                 return {"approve": approved, "reason": "Checked each independent solution against the trial contract."}
             if objectives.matches(spec):
@@ -105,6 +108,12 @@ class Agents:
             if algorithm_trial.matches(spec):
                 value = algorithm_trial.produce(adapter(gateway), agent, task, lambda call: audit("gateway_call", call),
                                                 feedback=feedback)
+                write_files(root, {task["outputs"][0]: value})
+            elif discovery.matches(spec):
+                require(gateway["kind"] == "managed" and len(task["outputs"]) == 1,
+                        "Literature discovery needs an eligible managed provider")
+                value = discovery.produce(adapter(gateway), agent, task, inputs,
+                                          lambda call: audit("gateway_call", call), feedback)
                 write_files(root, {task["outputs"][0]: value})
             elif gateway["kind"] == "aihorde" or (gateway["kind"] == "managed" and remote_trial.matches(spec)):
                 require(remote_trial.matches(spec) and len(task["outputs"]) == 1, "AI Horde trial instructions are fixed")
