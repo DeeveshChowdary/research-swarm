@@ -5,7 +5,8 @@ const EXAMPLE = "Compare retrieval strategies for a small, frequently updated do
 const TABS = [["swarm", "Swarm"], ["attempts", "Attempts"], ["artifacts", "Artifacts"],
   ["logs", "Logs"], ["verification", "Verification"]];
 const LABELS = {
-  demo: "Demo", live: "Live", mixed: "Mixed", native: "Real", omniroute: "OmniRoute", freellmapi: "FreeLLMAPI",
+  demo: "Demo", live: "Live", simulated: "Simulated", unverified: "Provider unverified",
+  mixed: "Mixed", native: "Real", omniroute: "OmniRoute", freellmapi: "FreeLLMAPI",
   mock: "Mock", succeeded: "Completed", passed: "Passed", pending: "Pending", running: "Running",
   blocked: "Waiting", failed: "Failed", unavailable: "Unavailable", interrupted: "Interrupted",
 };
@@ -86,7 +87,7 @@ function changeRoute() {
   const route = location.hash;
   if (route === "#main") return;
   store.epoch += 1;
-  store.page = route === "#pool" ? "pool" : "runs";
+  store.page = route === "#pool" ? "pool" : /^#verification(?:\/|$)/.test(route) ? "verification" : "runs";
   const match = route.match(/^#run\/([0-9a-f]{16})$/);
   if (store.page === "runs" && match && match[1] !== store.id) {
     resetRun(match[1]);
@@ -96,14 +97,14 @@ function changeRoute() {
   }
   $("runs-view").hidden = store.page !== "runs";
   $("pool-view").hidden = store.page !== "pool";
-  $("breadcrumb").textContent = store.page === "pool" ? "Model pool" : "Research runs";
+  $("breadcrumb").textContent = {pool: "Model pool", runs: "Research runs", verification: "Verification"}[store.page];
   for (const name of ["runs", "pool"]) {
     if (name === store.page) $(name + "-link").setAttribute("aria-current", "page");
     else $(name + "-link").removeAttribute("aria-current");
   }
   fail($("page-error"));
   if (store.page === "pool") loadPool();
-  else {
+  else if (store.page === "runs") {
     renderHistory();
     renderDetail();
   }
@@ -128,7 +129,8 @@ function renderHistory() {
   const position = [list.scrollLeft, list.scrollTop];
   list.replaceChildren(...(items.length ? items.map((run) =>
     node("a", {href: "#run/" + run.id, class: "run-entry", "aria-current": run.id === store.id ? "true" : null},
-      node("span", {class: "row"}, badge(run.mode), badge(run.status, undefined, true)),
+      node("span", {class: "row"}, badge(run.execution === "mock" ? "demo" : run.execution || "unverified"),
+        run.mode === "mixed" ? badge("mixed") : null, badge(run.status, undefined, true)),
       node("strong", {}, run.objective), node("time", {}, timeText(run.created, true))))
     : [empty(store.filter === "all" ? "Your runs will appear here." : "No runs match this filter.")]));
   [list.scrollLeft, list.scrollTop] = position;
@@ -167,7 +169,8 @@ function renderDetail(force = false) {
   const isMoving = active(run) || Boolean(run.operation) || store.saving;
   const resume = run.status === "succeeded" ? null : button("Resume run", "resume", "neutral", {disabled: isMoving});
   const head = node("div", {class: "run-header"},
-    node("div", {class: "row"}, badge(run.mode, run.mode === "demo" ? "Demo · Mock agents" : undefined),
+    node("div", {class: "row"}, badge(run.execution === "mock" ? "demo" : run.execution || "unverified",
+      run.execution === "mock" ? "Demo · Mock agents" : undefined), run.mode === "mixed" ? badge("mixed") : null,
       badge(run.status, undefined, true), node("span", {class: "mono subtle run-id"}, run.id)),
     node("div", {class: "run-heading"}, node("h2", {}, run.objective), resume),
     stageRail(run));
@@ -291,6 +294,7 @@ function swarmView(run) {
   const chips = run.agents.map((agent) =>
     node("div", {class: "agent-chip" + (jobs.has(agent.id) ? " active" : "")},
       node("strong", {}, agentName(agent)), badge(agent.kind),
+      agent.simulation ? badge("simulated") : null,
       agent.kind === "native" && agent.model ? node("span", {}, agent.model) : null,
       jobs.has(agent.id) ? node("em", {}, " · " + jobs.get(agent.id).join(", ")) : null));
   const count = run.tasks.reduce((sum, item) => sum + item.depends_on.length, 0);
@@ -453,9 +457,15 @@ function logsView(run) {
 
 function verificationView(run) {
   const receipt = run.verification;
+  const evidence = run.scientific_verification;
   if (!receipt) return empty("Verification starts after the worker outputs are ready.");
   const replaying = run.operation === "replay" || store.saving;
   return node("div", {},
+    evidence ? node("p", {class: "notice"},
+      "Evidence decision · " + evidence.status + " · " +
+        (evidence.scope === "operator-checks" ? "Operator checks only. Research claims remain unverified." : "Declared scientific contracts."),
+      " ", node("a", {href: "#verification/" + evidence.id}, "View evidence and counterexamples")) :
+      node("p", {class: "notice"}, "Historical operator check receipt. Scientific evidence was not assessed."),
     node("div", {class: "section-heading replay-row"}, node("h2", {}, "Verification result"),
       run.status === "succeeded" ? button(replaying ? "Replaying…" : "Replay checks", "replay", "neutral",
         {disabled: replaying}) : null),
@@ -530,7 +540,7 @@ function exactPoolSection(pool) {
   const gatewayCards = Object.entries(exact.gateways).map(([name, gateway]) =>
     node("article", {class: "provider-card"},
       node("strong", {}, name),
-      node("div", {class: "row"}, badge(gateway.kind),
+      node("div", {class: "row"}, badge(gateway.kind), gateway.simulation ? badge("simulated") : null,
         gateway.connected === true ? badge("ready", "Catalog connected") : gateway.connected === false
           ? badge("failed", "Unreachable") : badge("neutral", "Unchecked")),
       gateway.error ? node("p", {}, gateway.error) : null));

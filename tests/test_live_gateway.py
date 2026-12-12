@@ -35,6 +35,7 @@ def clamp(value, low, high):
         raise ValueError("invalid bounds")
     return min(max(value, low), high)
 """
+BUGGY_SOURCE = SOURCE.replace("    return", "    if 12 in values:\n        return []\n    return")
 PROJECT = Path(__file__).resolve().parents[1]
 
 
@@ -67,12 +68,22 @@ class TrustedTestRunner:
                 input=kwargs["stdin"], env={**kwargs["env"], "PYTHONPATH": str(PROJECT),
                                            "PATH": os.environ["PATH"]},
             )
+        elif "-P" in argv:
+            from research_swarm.verification.sandbox import HERE, GUARD, RUNNER
+
+            self_files = {file.name: file.read_text() for file in cwd.iterdir()}
+            assert self_files.pop(GUARD) == (HERE / "_guard.py").read_text()
+            assert self_files.pop(RUNNER) == (HERE / "_case_runner.py").read_text()
+            assert all(source in (SOURCE, BUGGY_SOURCE, experiment.ORACLE) for source in self_files.values())
+            assert kwargs["network"] == "none"
+            result = subprocess.run([sys.executable, *argv[1:]], cwd=cwd, timeout=25, text=True,
+                                    capture_output=True, input=kwargs["stdin"], env=kwargs["env"])
         else:
             if argv[1] == "check.py":
                 assert (cwd / "solution.py").read_text() == CLAMP
                 assert (cwd / "check.py").read_text() == CODING_TEST
             else:
-                assert (cwd / argv[2]).read_text() == SOURCE
+                assert (cwd / argv[2]).read_text() in (SOURCE, BUGGY_SOURCE)
                 assert (cwd / argv[1]).read_text() == experiment.CHECK
             result = subprocess.run([sys.executable, *argv[1:]], cwd=cwd, timeout=5, text=True, capture_output=True)
         return ProcessResult(result.returncode, result.stdout, result.stderr)
@@ -129,7 +140,9 @@ class GatewayIntegration(unittest.TestCase):
                 else:
                     headers["X-OmniRoute-Provider"] = target["provider"]
                     headers["X-OmniRoute-Model"] = target["model"] if fixture.mode != "wrong" else "substituted-model"
-                if "Call record_answer" in prompt:
+                if "You try to break another model" in prompt:
+                    name, content = None, '{"cases":[{"args":[[12,12]],"rationale":"Test duplicate 12s"}]}'
+                elif "Call record_answer" in prompt:
                     name, arguments = "record_answer", {"value": 42}
                 elif "Return the JSON object" in prompt:
                     name, content = None, '{"value":42}'
@@ -144,7 +157,9 @@ class GatewayIntegration(unittest.TestCase):
                         return
                     assignment = json.loads(next(message["content"] for message in request["messages"]
                                                  if message["role"] == "user"))["assignment"]
-                    name, arguments = "write_file", {"path": assignment["outputs"][0], "content": SOURCE}
+                    defective = target["id"] == "two" and (not assignment.get("revision") or fixture.mode == "no-repair")
+                    source = BUGGY_SOURCE if defective else SOURCE
+                    name, arguments = "write_file", {"path": assignment["outputs"][0], "content": source}
                 if name:
                     message = {"tool_calls": [{"id": "tool-round-1", "type": "function", "function": {
                         "name": name, "arguments": json.dumps(arguments),
@@ -174,7 +189,8 @@ class GatewayIntegration(unittest.TestCase):
         self.raw = {
             "gateways": {
                 name: {"kind": kind, "base_url": address, "key_env": f"SWARM_FIXTURE_{name.upper()}",
-                       "image": "test-worker", "network": "fixture", "free_only": True, "strict_pinning": True}
+                       "image": "test-worker", "network": "fixture", "free_only": True, "strict_pinning": True,
+                       "simulation": True}
                 for name, kind in (("omni", "omniroute"), ("free", "freellmapi"))
             },
             "workers": TARGETS,
@@ -232,7 +248,16 @@ class GatewayIntegration(unittest.TestCase):
         trial = experiment.spec([worker for worker in TARGETS if worker["id"] in eligible])
         swarm = Orchestrator(self.store, self.runner)
         run = swarm.start(trial, self.raw, fixture=True)
-        swarm.resume(run)
+        try:
+            swarm.resume(run)
+        except SwarmError as exc:
+            from research_swarm.verification import ReportStore
+
+            reports = ReportStore(self.store.root / "verification")
+            phase = swarm.status(run)["scientific_verification"]["phase"]
+            record = reports.get(f"{run}-{phase}")
+            details = [(report["subject"], report["status"], report["findings"][:2]) for report in record["reports"]]
+            self.fail(f"{exc}: {record['decision']['reasons']} {details}")
         result = swarm.status(run)
         self.assertEqual(result["status"], "succeeded")
         rows = self.store.attempts(run)
@@ -245,7 +270,30 @@ class GatewayIntegration(unittest.TestCase):
         first = next(event for event in events if event["event"] == "gateway_call" and event["status"] == "unavailable")
         self.assertEqual(first["quota"]["retry_after"], 90)
         self.assertTrue(all(check["stdout"] == "3280 run-length cases passed\n" for check in result["verification"]["checks"]))
+        self.assertEqual(result["scientific_verification"]["status"], "verified")
+        self.assertEqual(result["scientific_verification"]["phase"], "verify1")
+        initial = self.store.checkpoint(run, "scientific-reports:verify0")
+        defect = next(report for report in initial if report["subject"] == "scientific-2")
+        self.assertEqual(defect["status"], "rejected")
+        self.assertTrue(defect["counterexamples"])
+        self.assertTrue(any(event.get("role") == "challenger" for event in events))
+        calls = len(self.requests)
         self.assertEqual(swarm.replay(run)["result_sha256"], result["verification"]["result_sha256"])
+        self.assertEqual(len(self.requests), calls)
+
+    @unittest.skipUnless(importlib.util.find_spec("openharness"), "Requires pinned OpenHarness")
+    def test_scientific_rejection_prevents_publication_even_when_operator_checks_pass(self):
+        self.mode = "no-repair"
+        self.pool.measure({"one", "two", "three", "four"})
+        trial = experiment.spec(TARGETS[:4])
+        swarm = Orchestrator(self.store, self.runner)
+        run = swarm.start(trial, self.raw, fixture=True)
+        with self.assertRaisesRegex(SwarmError, "failed after review"):
+            swarm.resume(run)
+        state = swarm.status(run)
+        self.assertTrue(state["verification"]["passed"])
+        self.assertEqual(state["scientific_verification"]["status"], "rejected")
+        self.assertFalse((self.store.root / run / "published").exists())
 
 
 class NativeSessionTests(unittest.TestCase):

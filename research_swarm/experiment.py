@@ -24,6 +24,17 @@ for size in range(8):
         cases += 1
 print(f"{cases} run-length cases passed")
 """
+ORACLE = """\
+def encode(values):
+    counts = []
+    for value in values:
+        if counts and counts[-1][0] == value:
+            previous, count = counts[-1]
+            counts[-1] = (previous, count + 1)
+        else:
+            counts.append((value, 1))
+    return counts
+"""
 
 
 def spec(workers: list[dict]) -> dict:
@@ -41,10 +52,17 @@ def spec(workers: list[dict]) -> dict:
     return {
         "objective": PROBLEM, "outputs": outputs,
         "inputs": {"trial-slots.json": canonical({name: slot for name, slot in zip(outputs, slots)})},
-        "verification_inputs": {"check_candidates.py": CHECK},
+        "verification_inputs": {"check_candidates.py": CHECK, "run_length_oracle.py": ORACLE},
         "checks": [
             {"id": f"candidate-{index + 1}", "kind": "test", "argv": ["python", "check_candidates.py", name],
              "stdout": "3280 run-length cases passed\n"}
+            for index, name in enumerate(outputs)
+        ],
+        "scientific_checks": [
+            {"id": f"scientific-{index + 1}", "kind": "code", "output": name, "function": "encode",
+             "oracle": "run_length_oracle.py",
+             "arguments": [{"kind": "integer_list", "min": -20, "max": 20, "max_length": 24}],
+             "exhaustive": {"min": -1, "max": 1, "max_length": 7}}
             for index, name in enumerate(outputs)
         ],
     }

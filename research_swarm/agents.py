@@ -83,6 +83,9 @@ class Agents:
             {"task": spec, stage: value},
         )
 
+    def challenge(self, label: str, system: str, prompt: str) -> dict:
+        return self._response(label, "challenge", system, json.loads(prompt))
+
     def implement(
         self,
         agent: dict,

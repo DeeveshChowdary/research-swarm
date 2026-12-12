@@ -11,11 +11,14 @@ from . import experiment
 from .agents import Agents
 from .config import capabilities, load_config
 from .gateways import identity
-from .model import SUPERVISORS, SwarmError, Unavailable, canonical, require, validate_plan, validate_review, validate_spec
+from .model import SUPERVISORS, SwarmError, Unavailable, canonical, digest, require, validate_plan, validate_review, validate_spec
 from .pool import ModelPool
 from .runtime import Docker, capture_files, workspace, write_files
 from .store import Store
 from .supervisors import require_auth
+from .verification import ModelOpinion, ReportStore, Sandbox
+from .verification.challengers import acquire
+from .verification.integration import assess, decide, revision_evidence
 from .verify import manifest, verify
 
 
@@ -74,6 +77,7 @@ class Orchestrator:
     def start(self, spec: dict, raw_config: dict, *, fixture: bool = False, allow_paid: bool = False) -> str:
         spec = validate_spec(spec)
         config = load_config(raw_config, fixture=fixture, allow_paid=allow_paid)
+        config["verification_protocol"] = 1
         require(not config["omniroute"], "Legacy OmniRoute combos are not safe for exact attribution. Migrate to gateways.")
         for agent in config["supervisors"].values():
             if "image" in agent:
@@ -127,7 +131,8 @@ class Orchestrator:
     def _execute(self, run: str, root: Path, spec: dict, config: dict) -> None:
         agents = Agents(config, root / "workspaces", self.docker)
         task_brief = {key: spec[key] for key in ("objective", "inputs", "outputs")}
-        task_brief["checks"] = [{"id": check["id"], "kind": check["kind"]} for check in spec["checks"]]
+        task_brief["checks"] = [{"id": check["id"], "kind": check["kind"]}
+                                for check in (*spec["checks"], *spec.get("scientific_checks", []))]
 
         def checked(plan: dict) -> dict:
             proposal = validate_plan(plan, spec, capabilities(config), {worker["id"] for worker in config["workers"]})
@@ -168,18 +173,23 @@ class Orchestrator:
 
         plan = self._stage(run, "plan", choose_plan)
         outputs = self._implement(run, root, agents, spec, plan, config)
-        if config["supervisors"]:
+        if config["supervisors"] or spec.get("scientific_checks"):
             self._supervised_result(run, root, agents, task_brief, spec, plan, config, outputs)
             return
         receipt = self._stage(run, "verification", lambda: self._verify(run, root, spec, outputs, config, "verify"))
-        require(receipt["passed"], "Independent verification failed")
+        reports = self._scientific_reports(run, agents, spec, plan, config, outputs, receipt, "verify")
         reviews = {
             label: self._stage(run, f"result-review:{label}", lambda: validate_review(agents.review(
                 label, "result", task_brief, {"files": outputs, "verification": receipt},
             )))
-            for label in SUPERVISORS
+            for label in SUPERVISORS if receipt["passed"]
         }
+        evidence = self._scientific_decision(run, spec, config, receipt, reports, reviews, "verify")
+        if evidence:
+            self._stage(run, "scientific-result", lambda: evidence)
+        require(receipt["passed"], "Independent verification failed")
         require(all(review["approve"] for review in reviews.values()), "A supervisor rejected the result")
+        require(not evidence or evidence["status"] == "verified", "Scientific verification was not accepted")
         self._publish(run, root, spec, outputs, receipt, reviews)
 
     @staticmethod
@@ -196,19 +206,28 @@ class Orchestrator:
         notes = None
         for iteration in range(2):
             suffix = f":{iteration}"
+            phase = "verify" + str(iteration)
             receipt = self._stage(run, "verify-round" + suffix, lambda: self._verify(
-                run, root, spec, outputs, config, "verify" + str(iteration),
+                run, root, spec, outputs, config, phase,
             ))
+            reports = self._scientific_reports(run, agents, spec, plan, config, outputs, receipt, phase)
+            feedback = revision_evidence(reports)
+            prelim = self._scientific_decision(run, spec, config, receipt, reports, {}, phase, publish=False)
+            passed = receipt["passed"] and (not prelim or prelim["status"] == "verified")
             reviews = {
                 label: self._stage(run, f"review-round:{label}" + suffix, lambda: validate_review(agents.review(
                     label, "result", brief, {
-                        "files": outputs, "verification": receipt, "plan": plan, "previous_revisions": notes,
+                        "files": outputs, "verification": {**receipt, "passed": passed, "evidence": prelim},
+                        "counterexamples_and_findings": feedback, "plan": plan, "previous_revisions": notes,
                     },
                 ), tasks), actor=self._supervisor_identity(config, label))
                 for label in SUPERVISORS
             }
-            if receipt["passed"] and all(review["approve"] for review in reviews.values()):
+            evidence = self._scientific_decision(run, spec, config, receipt, reports, reviews, phase)
+            if passed and (not evidence or evidence["status"] == "verified") and all(review["approve"] for review in reviews.values()):
                 self._stage(run, "verification", lambda: receipt)
+                if evidence:
+                    self._stage(run, "scientific-result", lambda: evidence)
                 for label, review in reviews.items():
                     self._stage(run, f"result-review:{label}", lambda: review)
                 if iteration:
@@ -219,22 +238,28 @@ class Orchestrator:
                 return
             if iteration == 0:
                 self.store.event(run, "supervisor_disagreement", {
-                    "stage": "result", "verification_passed": receipt["passed"], "reviews": reviews,
+                    "stage": "result", "verification_passed": passed, "reviews": reviews,
                 })
-                notes = self._stage(run, "revision", lambda: self._revision(run, plan, receipt, reviews))
+                notes = self._stage(run, "revision", lambda: self._revision(run, plan, spec, receipt, reviews, feedback))
                 if notes["tasks"]:
                     outputs = self._implement(run, root, agents, spec, plan, config, revision=notes)
                     continue
             self._stage(run, "verification", lambda: receipt)
+            if evidence:
+                self._stage(run, "scientific-result", lambda: evidence)
             for label, review in reviews.items():
                 self._stage(run, f"result-review:{label}", lambda: review)
             raise SwarmError("Independent verification or supervisor approval failed after review")
 
-    def _revision(self, run: str, plan: dict, receipt: dict, reviews: dict) -> dict:
+    def _revision(self, run: str, plan: dict, spec: dict, receipt: dict, reviews: dict, feedback: dict) -> dict:
         requested = {}
         for label, review in reviews.items():
             for task, instruction in review.get("revisions", {}).items():
                 requested.setdefault(task, {})[label] = instruction
+        output_tasks = {output: task["id"] for task in plan["tasks"] for output in task["outputs"]}
+        for check in spec.get("scientific_checks", []):
+            if check["id"] in feedback:
+                requested.setdefault(output_tasks[check["output"]], {})
         if not requested and not receipt["passed"]:
             requested = {task["id"]: {} for task in plan["tasks"]}
         affected = set(requested)
@@ -243,7 +268,9 @@ class Orchestrator:
         return {
             "tasks": sorted(affected), "instructions": requested,
             "reviews": reviews,
-            "evidence": [{"id": check["id"], "errors": check["errors"]} for check in receipt["checks"] if not check["passed"]],
+            "evidence": {"operator": [{"id": check["id"], "errors": check["errors"]}
+                                      for check in receipt["checks"] if not check["passed"]],
+                         "scientific": feedback},
             "attempt_cutoffs": {task["id"]: sum(row["task"] == task["id"] for row in self.store.attempts(run))
                                 for task in plan["tasks"]},
         }
@@ -347,6 +374,51 @@ class Orchestrator:
             log=lambda event, body: self.store.event(run, event, body), label=label,
         )
 
+    def _scientific_reports(self, run, agents, spec, plan, config, outputs, receipt, phase):
+        if not config.get("verification_protocol"):
+            return []
+        sandbox = self._scientific_sandbox(config)
+        challenges = self._stage(run, f"challenge-inputs:{phase}", lambda: acquire(
+            self.store, run, agents, config, spec, outputs, plan,
+            prior=self.store.checkpoint(run, "challenge-inputs:verify0") if phase == "verify1" else None,
+            previous_reports=(self.store.checkpoint(run, "scientific-reports:verify0") or []) if phase == "verify1" else [],
+        ))
+        return self._stage(run, f"scientific-reports:{phase}", lambda: assess(
+            spec, outputs, receipt, sandbox, challenges, round_number=int(phase == "verify1"),
+        ))
+
+    def _scientific_sandbox(self, config):
+        image = config.get("verifier_image")
+        return Sandbox(docker=self.docker, image=image) if image else Sandbox()
+
+    def _scientific_decision(self, run, spec, config, receipt, reports, reviews, phase, *, publish=True):
+        if not config.get("verification_protocol"):
+            return None
+        report_id = f"{run}-{phase}"
+        opinions = [
+            ModelOpinion(self._supervisor_identity(config, label)["model"] if label in config["supervisors"]
+                         else f"mock-{label}", "approve" if review["approve"] else "reject", review["reason"])
+            for label, review in sorted(reviews.items())
+        ]
+        history = [self.store.checkpoint(run, "revision")] if phase == "verify1" else []
+        record = decide(report_id, spec, reports, bool(config["verifier_image"]), opinions, history=history)
+        challenges = self.store.checkpoint(run, f"challenge-inputs:{phase}")
+        scope = "declared-contracts" if spec.get("scientific_checks") else "operator-checks"
+        summary = {
+            "id": report_id, "phase": phase, "status": record["decision"]["status"], "scope": scope,
+            "sha256": digest({"decision": record["decision"]["sha256"], "operator_receipt": receipt["result_sha256"],
+                              "challenges": challenges}),
+            "assurance": record["decision"]["assurance"], "tests_passed": record["summary"]["tests_passed"],
+            "tests_failed": record["summary"]["tests_failed"], "counterexamples": record["summary"]["counterexamples"],
+        }
+        if publish:
+            record.update(group="swarm", kind=scope, run_id=run, challenges=challenges,
+                          task={"title": spec["objective"]}, execution=self.store.execution_source(run, config))
+            record["reports"] = reports
+            ReportStore(self.store.root / "verification").save_evaluation(record)
+            self.store.event(run, "scientific_decision", summary)
+        return summary
+
     def _publish(self, run: str, root: Path, spec: dict, outputs: dict, receipt: dict, reviews: dict) -> None:
         destination = root / "published"
         if not destination.exists():
@@ -356,13 +428,20 @@ class Orchestrator:
             write_files(artifacts, outputs)
             for name, value in {
                 "task.json": canonical(spec) + "\n",
-                "receipt.json": canonical({"verification": receipt, "supervisors": reviews}) + "\n",
+                "receipt.json": canonical(self._publication_receipt(run, receipt, reviews)) + "\n",
             }.items():
                 with (staged / name).open("x", encoding="utf-8") as output:
                     output.write(value)
             staged.rename(destination)
             self.store.event(run, "artifacts_published", {"path": "published/artifacts", "sha256": receipt["result_sha256"]})
         self._published(run, root, spec, receipt)
+
+    def _publication_receipt(self, run, receipt, reviews):
+        result = {"verification": receipt, "supervisors": reviews}
+        evidence = self.store.checkpoint(run, "scientific-result")
+        if evidence:
+            result["scientific_verification"] = evidence
+        return result
 
     def _published(self, run: str, root: Path, spec: dict, expected: dict) -> dict:
         destination = root / "published"
@@ -380,7 +459,7 @@ class Orchestrator:
         }
         require(names == set(published), "Published artifacts contain undeclared files")
         reviews = {label: self.store.checkpoint(run, f"result-review:{label}") for label in SUPERVISORS}
-        require(recorded_spec == spec and receipt == {"verification": expected, "supervisors": reviews},
+        require(recorded_spec == spec and receipt == self._publication_receipt(run, expected, reviews),
                 "Published task or receipt differs from the recorded run")
         require(manifest(published) == expected["artifact_sha256"], "Published artifacts differ from the recorded hashes")
         return published
@@ -395,6 +474,17 @@ class Orchestrator:
                 outputs = self._published(run, root, spec, expected)
                 actual = self._verify(run, root, spec, outputs, record["config"], "replay")
                 require(actual == expected, "Replay verification differs from the recorded result")
+                evidence = self.store.checkpoint(run, "scientific-result")
+                if evidence:
+                    phase = evidence["phase"]
+                    challenges = self.store.checkpoint(run, f"challenge-inputs:{phase}")
+                    require(challenges is not None, "Recorded independent challenge inputs are missing")
+                    reports = assess(spec, outputs, actual, self._scientific_sandbox(record["config"]), challenges,
+                                     round_number=int(phase == "verify1"))
+                    reviews = {label: self.store.checkpoint(run, f"result-review:{label}") for label in SUPERVISORS}
+                    replayed = self._scientific_decision(run, spec, record["config"], actual, reports, reviews, phase,
+                                                         publish=False)
+                    require(replayed == evidence, "Scientific replay differs from the recorded evidence")
             except SwarmError as exc:
                 self.store.event(run, "replay_failed", {"error": str(exc)})
                 raise
@@ -420,5 +510,6 @@ class Orchestrator:
         receipt = self.store.checkpoint(run, "verification")
         return {
             "run": run, "status": record["status"], "error": record["error"], "tasks": tasks,
-            "verification": receipt, "path": str(self.store.root / run / "published") if record["status"] == "succeeded" else None,
+            "verification": receipt, "scientific_verification": self.store.checkpoint(run, "scientific-result"),
+            "path": str(self.store.root / run / "published") if record["status"] == "succeeded" else None,
         }

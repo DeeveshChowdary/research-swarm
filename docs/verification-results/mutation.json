@@ -1,0 +1,964 @@
+{
+  "per_problem": 6,
+  "rows": [
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "dp:const-@line8",
+      "problem": "lis",
+      "random-only": true,
+      "source": "def lis(a):\n    best = [1] * len(a)\n    for i in range(len(a)):\n        for j in range(i):\n            if a[j] < a[i] and best[j] + 1 > best[i]:\n                best[i] = best[j] + 1\n    return max(best) if a else -1",
+      "split": "dev"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "dp:const-@line7",
+      "problem": "lis",
+      "random-only": true,
+      "source": "def lis(a):\n    best = [1] * len(a)\n    for i in range(len(a)):\n        for j in range(i):\n            if a[j] < a[i] and best[j] + 1 > best[i]:\n                best[i] = best[j] + 0\n    return max(best) if a else 0",
+      "split": "dev"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "dp:const+@line3",
+      "problem": "lis",
+      "random-only": true,
+      "source": "def lis(a):\n    best = [2] * len(a)\n    for i in range(len(a)):\n        for j in range(i):\n            if a[j] < a[i] and best[j] + 1 > best[i]:\n                best[i] = best[j] + 1\n    return max(best) if a else 0",
+      "split": "dev"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "dp:op@line6",
+      "problem": "lis",
+      "random-only": true,
+      "source": "def lis(a):\n    best = [1] * len(a)\n    for i in range(len(a)):\n        for j in range(i):\n            if a[j] < a[i] and best[j] - 1 > best[i]:\n                best[i] = best[j] + 1\n    return max(best) if a else 0",
+      "split": "dev"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "dp:op@line7",
+      "problem": "lis",
+      "random-only": true,
+      "source": "def lis(a):\n    best = [1] * len(a)\n    for i in range(len(a)):\n        for j in range(i):\n            if a[j] < a[i] and best[j] + 1 > best[i]:\n                best[i] = best[j] - 1\n    return max(best) if a else 0",
+      "split": "dev"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "patience-left:cmp@line7",
+      "problem": "lis",
+      "random-only": true,
+      "source": "from bisect import bisect_left, bisect_right\n\ndef lis(a):\n    tails = []\n    for x in a:\n        i = bisect_left(tails, x)\n        if i != len(tails):\n            tails.append(x)\n        else:\n            tails[i] = x\n    return len(tails)",
+      "split": "dev"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "scan:const+@line6",
+      "problem": "first_index",
+      "random-only": true,
+      "source": "def first_index(a, x):\n    for i, v in enumerate(a):\n        if v == x:\n            return i\n    return -2",
+      "split": "dev"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "scan:const-@line6",
+      "problem": "first_index",
+      "random-only": true,
+      "source": "def first_index(a, x):\n    for i, v in enumerate(a):\n        if v == x:\n            return i\n    return -0",
+      "split": "dev"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "scan:cmp@line4",
+      "problem": "first_index",
+      "random-only": true,
+      "source": "def first_index(a, x):\n    for i, v in enumerate(a):\n        if v != x:\n            return i\n    return -1",
+      "split": "dev"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "bisect:cmp@line5",
+      "problem": "first_index",
+      "random-only": true,
+      "source": "from bisect import bisect_left\n\ndef first_index(a, x):\n    i = bisect_left(a, x)\n    return i if i < len(a) and a[i] != x else -1",
+      "split": "dev"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "bisect:const+@line5",
+      "problem": "first_index",
+      "random-only": true,
+      "source": "from bisect import bisect_left\n\ndef first_index(a, x):\n    i = bisect_left(a, x)\n    return i if i < len(a) and a[i] == x else -2",
+      "split": "dev"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "bisect:cmp@line5",
+      "problem": "first_index",
+      "random-only": true,
+      "source": "from bisect import bisect_left\n\ndef first_index(a, x):\n    i = bisect_left(a, x)\n    return i if i <= len(a) and a[i] == x else -1",
+      "split": "dev"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "bisect:const-@line5",
+      "problem": "first_index",
+      "random-only": true,
+      "source": "from bisect import bisect_left\n\ndef first_index(a, x):\n    i = bisect_left(a, x)\n    return i if i < len(a) and a[i] == x else -0",
+      "split": "dev"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "bisect:op@line5",
+      "problem": "first_index",
+      "random-only": true,
+      "source": "from bisect import bisect_left\n\ndef first_index(a, x):\n    i = bisect_left(a, x)\n    return i if i < len(a) or a[i] == x else -1",
+      "split": "dev"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "quadratic:const+@line5",
+      "problem": "max_subarray",
+      "random-only": true,
+      "source": "def max_subarray(a):\n    best = a[0]\n    for i in range(len(a)):\n        total = 1\n        for j in range(i, len(a)):\n            total += a[j]\n            best = max(best, total)\n    return best",
+      "split": "dev"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "quadratic:const-@line5",
+      "problem": "max_subarray",
+      "random-only": true,
+      "source": "def max_subarray(a):\n    best = a[0]\n    for i in range(len(a)):\n        total = -1\n        for j in range(i, len(a)):\n            total += a[j]\n            best = max(best, total)\n    return best",
+      "split": "dev"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "quadratic:aug@line7",
+      "problem": "max_subarray",
+      "random-only": true,
+      "source": "def max_subarray(a):\n    best = a[0]\n    for i in range(len(a)):\n        total = 0\n        for j in range(i, len(a)):\n            total -= a[j]\n            best = max(best, total)\n    return best",
+      "split": "dev"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "quadratic:const+@line3",
+      "problem": "max_subarray",
+      "random-only": true,
+      "source": "def max_subarray(a):\n    best = a[1]\n    for i in range(len(a)):\n        total = 0\n        for j in range(i, len(a)):\n            total += a[j]\n            best = max(best, total)\n    return best",
+      "split": "dev"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "kadane:const+@line4",
+      "problem": "max_subarray",
+      "random-only": true,
+      "source": "def max_subarray(a):\n    best = cur = a[0]\n    for x in a[2:]:\n        cur = max(x, cur + x)\n        best = max(best, cur)\n    return best",
+      "split": "dev"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "kadane:const-@line4",
+      "problem": "max_subarray",
+      "random-only": true,
+      "source": "def max_subarray(a):\n    best = cur = a[0]\n    for x in a[0:]:\n        cur = max(x, cur + x)\n        best = max(best, cur)\n    return best",
+      "split": "dev"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "kadane:const-@line3",
+      "problem": "max_subarray",
+      "random-only": true,
+      "source": "def max_subarray(a):\n    best = cur = a[-1]\n    for x in a[1:]:\n        cur = max(x, cur + x)\n        best = max(best, cur)\n    return best",
+      "split": "dev"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "kadane:op@line5",
+      "problem": "max_subarray",
+      "random-only": true,
+      "source": "def max_subarray(a):\n    best = cur = a[0]\n    for x in a[1:]:\n        cur = max(x, cur - x)\n        best = max(best, cur)\n    return best",
+      "split": "dev"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "kadane:const+@line3",
+      "problem": "max_subarray",
+      "random-only": true,
+      "source": "def max_subarray(a):\n    best = cur = a[1]\n    for x in a[1:]:\n        cur = max(x, cur + x)\n        best = max(best, cur)\n    return best",
+      "split": "dev"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": false,
+      "full": true,
+      "mutant": "fixpoint:const-@line10",
+      "problem": "merge",
+      "random-only": true,
+      "source": "def merge(intervals):\n    items = [list(i) for i in intervals]\n    changed = True\n    while changed:\n        changed = False\n        for a in range(len(items)):\n            for b in range(a + 1, len(items)):\n                if items[a][0] <= items[b][1] and items[b][0] <= items[a][1]:\n                    items[a] = [min(items[a][0], items[b][-1]), max(items[a][1], items[b][1])]\n                    del items[b]\n                    changed = True\n                    break\n            if changed:\n                break\n    return sorted(items)",
+      "split": "dev"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": false,
+      "full": true,
+      "mutant": "fixpoint:const-@line10",
+      "problem": "merge",
+      "random-only": true,
+      "source": "def merge(intervals):\n    items = [list(i) for i in intervals]\n    changed = True\n    while changed:\n        changed = False\n        for a in range(len(items)):\n            for b in range(a + 1, len(items)):\n                if items[a][0] <= items[b][1] and items[b][0] <= items[a][1]:\n                    items[a] = [min(items[a][0], items[b][0]), max(items[a][0], items[b][1])]\n                    del items[b]\n                    changed = True\n                    break\n            if changed:\n                break\n    return sorted(items)",
+      "split": "dev"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": false,
+      "full": true,
+      "mutant": "fixpoint:cmp@line9",
+      "problem": "merge",
+      "random-only": true,
+      "source": "def merge(intervals):\n    items = [list(i) for i in intervals]\n    changed = True\n    while changed:\n        changed = False\n        for a in range(len(items)):\n            for b in range(a + 1, len(items)):\n                if items[a][0] <= items[b][1] and items[b][0] < items[a][1]:\n                    items[a] = [min(items[a][0], items[b][0]), max(items[a][1], items[b][1])]\n                    del items[b]\n                    changed = True\n                    break\n            if changed:\n                break\n    return sorted(items)",
+      "split": "dev"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": false,
+      "full": true,
+      "mutant": "fixpoint:const+@line9",
+      "problem": "merge",
+      "random-only": true,
+      "source": "def merge(intervals):\n    items = [list(i) for i in intervals]\n    changed = True\n    while changed:\n        changed = False\n        for a in range(len(items)):\n            for b in range(a + 1, len(items)):\n                if items[a][1] <= items[b][1] and items[b][0] <= items[a][1]:\n                    items[a] = [min(items[a][0], items[b][0]), max(items[a][1], items[b][1])]\n                    del items[b]\n                    changed = True\n                    break\n            if changed:\n                break\n    return sorted(items)",
+      "split": "dev"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "fixpoint:const-@line10",
+      "problem": "merge",
+      "random-only": true,
+      "source": "def merge(intervals):\n    items = [list(i) for i in intervals]\n    changed = True\n    while changed:\n        changed = False\n        for a in range(len(items)):\n            for b in range(a + 1, len(items)):\n                if items[a][0] <= items[b][1] and items[b][0] <= items[a][1]:\n                    items[a] = [min(items[a][-1], items[b][0]), max(items[a][1], items[b][1])]\n                    del items[b]\n                    changed = True\n                    break\n            if changed:\n                break\n    return sorted(items)",
+      "split": "dev"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "fixpoint:const+@line9",
+      "problem": "merge",
+      "random-only": true,
+      "source": "def merge(intervals):\n    items = [list(i) for i in intervals]\n    changed = True\n    while changed:\n        changed = False\n        for a in range(len(items)):\n            for b in range(a + 1, len(items)):\n                if items[a][0] <= items[b][1] and items[b][1] <= items[a][1]:\n                    items[a] = [min(items[a][0], items[b][0]), max(items[a][1], items[b][1])]\n                    del items[b]\n                    changed = True\n                    break\n            if changed:\n                break\n    return sorted(items)",
+      "split": "dev"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "sort-sweep:const+@line6",
+      "problem": "merge",
+      "random-only": true,
+      "source": "def merge(intervals):\n    out = []\n    for s, e in sorted(intervals):\n        if out and s <= out[-1][1]:\n            out[-1][2] = max(out[-1][1], e)\n        else:\n            out.append([s, e])\n    return out",
+      "split": "dev"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": false,
+      "full": true,
+      "mutant": "sort-sweep:const-@line5",
+      "problem": "merge",
+      "random-only": true,
+      "source": "def merge(intervals):\n    out = []\n    for s, e in sorted(intervals):\n        if out and s <= out[-0][1]:\n            out[-1][1] = max(out[-1][1], e)\n        else:\n            out.append([s, e])\n    return out",
+      "split": "dev"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "sort-sweep:const-@line6",
+      "problem": "merge",
+      "random-only": true,
+      "source": "def merge(intervals):\n    out = []\n    for s, e in sorted(intervals):\n        if out and s <= out[-1][1]:\n            out[-1][0] = max(out[-1][1], e)\n        else:\n            out.append([s, e])\n    return out",
+      "split": "dev"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": false,
+      "full": true,
+      "mutant": "sort-sweep:const-@line6",
+      "problem": "merge",
+      "random-only": true,
+      "source": "def merge(intervals):\n    out = []\n    for s, e in sorted(intervals):\n        if out and s <= out[-1][1]:\n            out[-1][1] = max(out[-1][0], e)\n        else:\n            out.append([s, e])\n    return out",
+      "split": "dev"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": false,
+      "full": true,
+      "mutant": "sort-sweep:const-@line6",
+      "problem": "merge",
+      "random-only": true,
+      "source": "def merge(intervals):\n    out = []\n    for s, e in sorted(intervals):\n        if out and s <= out[-1][1]:\n            out[-0][1] = max(out[-1][1], e)\n        else:\n            out.append([s, e])\n    return out",
+      "split": "dev"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "sort-sweep:const+@line6",
+      "problem": "merge",
+      "random-only": true,
+      "source": "def merge(intervals):\n    out = []\n    for s, e in sorted(intervals):\n        if out and s <= out[-1][1]:\n            out[-2][1] = max(out[-1][1], e)\n        else:\n            out.append([s, e])\n    return out",
+      "split": "dev"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "binary-search:cmp@line6",
+      "problem": "isqrt",
+      "random-only": true,
+      "source": "def isqrt(n):\n    lo, hi = (0, n + 1)\n    while hi - lo > 1:\n        mid = (lo + hi) // 2\n        if mid * mid < n:\n            lo = mid\n        else:\n            hi = mid\n    return lo",
+      "split": "dev"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": false,
+      "full": true,
+      "mutant": "binary-search:const+@line4",
+      "problem": "isqrt",
+      "random-only": true,
+      "source": "def isqrt(n):\n    lo, hi = (0, n + 1)\n    while hi - lo > 2:\n        mid = (lo + hi) // 2\n        if mid * mid <= n:\n            lo = mid\n        else:\n            hi = mid\n    return lo",
+      "split": "dev"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "binary-search:op@line5",
+      "problem": "isqrt",
+      "random-only": true,
+      "source": "def isqrt(n):\n    lo, hi = (0, n + 1)\n    while hi - lo > 1:\n        mid = (lo + hi) % 2\n        if mid * mid <= n:\n            lo = mid\n        else:\n            hi = mid\n    return lo",
+      "split": "dev"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "binary-search:const+@line5",
+      "problem": "isqrt",
+      "random-only": true,
+      "source": "def isqrt(n):\n    lo, hi = (0, n + 1)\n    while hi - lo > 1:\n        mid = (lo + hi) // 3\n        if mid * mid <= n:\n            lo = mid\n        else:\n            hi = mid\n    return lo",
+      "split": "dev"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "quadratic:const-@line3",
+      "problem": "count_pairs",
+      "random-only": true,
+      "source": "def count_pairs(a, t):\n    total = -1\n    for i in range(len(a)):\n        for j in range(i + 1, len(a)):\n            if a[i] + a[j] == t:\n                total += 1\n    return total",
+      "split": "dev"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "quadratic:op@line6",
+      "problem": "count_pairs",
+      "random-only": true,
+      "source": "def count_pairs(a, t):\n    total = 0\n    for i in range(len(a)):\n        for j in range(i + 1, len(a)):\n            if a[i] - a[j] == t:\n                total += 1\n    return total",
+      "split": "dev"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "quadratic:op@line5",
+      "problem": "count_pairs",
+      "random-only": true,
+      "source": "def count_pairs(a, t):\n    total = 0\n    for i in range(len(a)):\n        for j in range(i - 1, len(a)):\n            if a[i] + a[j] == t:\n                total += 1\n    return total",
+      "split": "dev"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "quadratic:cmp@line6",
+      "problem": "count_pairs",
+      "random-only": true,
+      "source": "def count_pairs(a, t):\n    total = 0\n    for i in range(len(a)):\n        for j in range(i + 1, len(a)):\n            if a[i] + a[j] != t:\n                total += 1\n    return total",
+      "split": "dev"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "quadratic:const+@line5",
+      "problem": "count_pairs",
+      "random-only": true,
+      "source": "def count_pairs(a, t):\n    total = 0\n    for i in range(len(a)):\n        for j in range(i + 2, len(a)):\n            if a[i] + a[j] == t:\n                total += 1\n    return total",
+      "split": "dev"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": false,
+      "full": true,
+      "mutant": "quadratic:const-@line5",
+      "problem": "count_pairs",
+      "random-only": true,
+      "source": "def count_pairs(a, t):\n    total = 0\n    for i in range(len(a)):\n        for j in range(i + 0, len(a)):\n            if a[i] + a[j] == t:\n                total += 1\n    return total",
+      "split": "dev"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "counter:const-@line5",
+      "problem": "count_pairs",
+      "random-only": true,
+      "source": "from collections import Counter\n\ndef count_pairs(a, t):\n    seen = Counter()\n    total = -1\n    for x in a:\n        total += seen[t - x]\n        seen[x] += 1\n    return total",
+      "split": "dev"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "counter:const+@line8",
+      "problem": "count_pairs",
+      "random-only": true,
+      "source": "from collections import Counter\n\ndef count_pairs(a, t):\n    seen = Counter()\n    total = 0\n    for x in a:\n        total += seen[t - x]\n        seen[x] += 2\n    return total",
+      "split": "dev"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "counter:aug@line8",
+      "problem": "count_pairs",
+      "random-only": true,
+      "source": "from collections import Counter\n\ndef count_pairs(a, t):\n    seen = Counter()\n    total = 0\n    for x in a:\n        total += seen[t - x]\n        seen[x] -= 1\n    return total",
+      "split": "dev"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "counter:const-@line8",
+      "problem": "count_pairs",
+      "random-only": true,
+      "source": "from collections import Counter\n\ndef count_pairs(a, t):\n    seen = Counter()\n    total = 0\n    for x in a:\n        total += seen[t - x]\n        seen[x] += 0\n    return total",
+      "split": "dev"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "counter:aug@line7",
+      "problem": "count_pairs",
+      "random-only": true,
+      "source": "from collections import Counter\n\ndef count_pairs(a, t):\n    seen = Counter()\n    total = 0\n    for x in a:\n        total -= seen[t - x]\n        seen[x] += 1\n    return total",
+      "split": "dev"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "counter:op@line7",
+      "problem": "count_pairs",
+      "random-only": true,
+      "source": "from collections import Counter\n\ndef count_pairs(a, t):\n    seen = Counter()\n    total = 0\n    for x in a:\n        total += seen[t + x]\n        seen[x] += 1\n    return total",
+      "split": "dev"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "scan:const-@line5",
+      "problem": "gcd",
+      "random-only": true,
+      "source": "def gcd(a, b):\n    a, b = (abs(a), abs(b))\n    best = 0\n    for d in range(0, max(a, b) + 1):\n        if a % d == 0 and b % d == 0:\n            best = d\n    return best",
+      "split": "heldout"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "scan:cmp@line6",
+      "problem": "gcd",
+      "random-only": true,
+      "source": "def gcd(a, b):\n    a, b = (abs(a), abs(b))\n    best = 0\n    for d in range(1, max(a, b) + 1):\n        if a % d == 0 and b % d != 0:\n            best = d\n    return best",
+      "split": "heldout"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "scan:const+@line6",
+      "problem": "gcd",
+      "random-only": true,
+      "source": "def gcd(a, b):\n    a, b = (abs(a), abs(b))\n    best = 0\n    for d in range(1, max(a, b) + 1):\n        if a % d == 1 and b % d == 0:\n            best = d\n    return best",
+      "split": "heldout"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "scan:const-@line5",
+      "problem": "gcd",
+      "random-only": true,
+      "source": "def gcd(a, b):\n    a, b = (abs(a), abs(b))\n    best = 0\n    for d in range(1, max(a, b) + 0):\n        if a % d == 0 and b % d == 0:\n            best = d\n    return best",
+      "split": "heldout"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "scan:op@line6",
+      "problem": "gcd",
+      "random-only": true,
+      "source": "def gcd(a, b):\n    a, b = (abs(a), abs(b))\n    best = 0\n    for d in range(1, max(a, b) + 1):\n        if a % d == 0 or b % d == 0:\n            best = d\n    return best",
+      "split": "heldout"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "scan:cmp@line6",
+      "problem": "gcd",
+      "random-only": true,
+      "source": "def gcd(a, b):\n    a, b = (abs(a), abs(b))\n    best = 0\n    for d in range(1, max(a, b) + 1):\n        if a % d != 0 and b % d == 0:\n            best = d\n    return best",
+      "split": "heldout"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": false,
+      "full": true,
+      "mutant": "sorted:op@line5",
+      "problem": "median",
+      "random-only": true,
+      "source": "def median(a):\n    s = sorted(a)\n    n = len(s)\n    return float(s[n // 2]) if n % 2 else (s[n % 2 - 1] + s[n // 2]) / 2",
+      "split": "heldout"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": false,
+      "full": true,
+      "mutant": "sorted:const+@line5",
+      "problem": "median",
+      "random-only": true,
+      "source": "def median(a):\n    s = sorted(a)\n    n = len(s)\n    return float(s[n // 2]) if n % 2 else (s[n // 2 - 1] + s[n // 2]) / 3",
+      "split": "heldout"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": false,
+      "full": true,
+      "mutant": "sorted:op@line5",
+      "problem": "median",
+      "random-only": true,
+      "source": "def median(a):\n    s = sorted(a)\n    n = len(s)\n    return float(s[n // 2]) if n % 2 else (s[n // 2 - 1] - s[n // 2]) / 2",
+      "split": "heldout"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "sorted:const+@line5",
+      "problem": "median",
+      "random-only": true,
+      "source": "def median(a):\n    s = sorted(a)\n    n = len(s)\n    return float(s[n // 3]) if n % 2 else (s[n // 2 - 1] + s[n // 2]) / 2",
+      "split": "heldout"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": false,
+      "full": true,
+      "mutant": "sorted:const-@line5",
+      "problem": "median",
+      "random-only": true,
+      "source": "def median(a):\n    s = sorted(a)\n    n = len(s)\n    return float(s[n // 2]) if n % 2 else (s[n // 2 - 1] + s[n // 2]) / 1",
+      "split": "heldout"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": false,
+      "full": true,
+      "mutant": "sorted:const-@line5",
+      "problem": "median",
+      "random-only": true,
+      "source": "def median(a):\n    s = sorted(a)\n    n = len(s)\n    return float(s[n // 2]) if n % 2 else (s[n // 2 - 1] + s[n // 1]) / 2",
+      "split": "heldout"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "dp:const-@line8",
+      "problem": "coin_change",
+      "random-only": true,
+      "source": "def coin_change(coins, amount):\n    inf = float('inf')\n    best = [0] + [inf] * amount\n    for total in range(1, amount + 1):\n        for c in coins:\n            if c <= total and best[total - c] + 1 < best[total]:\n                best[total] = best[total - c] + 0\n    return -1 if best[amount] == inf else best[amount]",
+      "split": "heldout"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": false,
+      "full": true,
+      "mutant": "dp:op@line7",
+      "problem": "coin_change",
+      "random-only": true,
+      "source": "def coin_change(coins, amount):\n    inf = float('inf')\n    best = [0] + [inf] * amount\n    for total in range(1, amount + 1):\n        for c in coins:\n            if c <= total and best[total - c] - 1 < best[total]:\n                best[total] = best[total - c] + 1\n    return -1 if best[amount] == inf else best[amount]",
+      "split": "heldout"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "dp:const+@line9",
+      "problem": "coin_change",
+      "random-only": true,
+      "source": "def coin_change(coins, amount):\n    inf = float('inf')\n    best = [0] + [inf] * amount\n    for total in range(1, amount + 1):\n        for c in coins:\n            if c <= total and best[total - c] + 1 < best[total]:\n                best[total] = best[total - c] + 1\n    return -2 if best[amount] == inf else best[amount]",
+      "split": "heldout"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "dp:cmp@line9",
+      "problem": "coin_change",
+      "random-only": true,
+      "source": "def coin_change(coins, amount):\n    inf = float('inf')\n    best = [0] + [inf] * amount\n    for total in range(1, amount + 1):\n        for c in coins:\n            if c <= total and best[total - c] + 1 < best[total]:\n                best[total] = best[total - c] + 1\n    return -1 if best[amount] != inf else best[amount]",
+      "split": "heldout"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "dp:const-@line4",
+      "problem": "coin_change",
+      "random-only": true,
+      "source": "def coin_change(coins, amount):\n    inf = float('inf')\n    best = [-1] + [inf] * amount\n    for total in range(1, amount + 1):\n        for c in coins:\n            if c <= total and best[total - c] + 1 < best[total]:\n                best[total] = best[total - c] + 1\n    return -1 if best[amount] == inf else best[amount]",
+      "split": "heldout"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "bfs:const+@line15",
+      "problem": "coin_change",
+      "random-only": true,
+      "source": "def coin_change(coins, amount):\n    from collections import deque\n    seen = {0}\n    queue = deque([(0, 0)])\n    while queue:\n        total, steps = queue.popleft()\n        if total == amount:\n            return steps\n        for c in coins:\n            nxt = total + c\n            if nxt <= amount and nxt not in seen:\n                seen.add(nxt)\n                queue.append((nxt, steps + 1))\n    return -2",
+      "split": "heldout"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "bfs:cmp@line8",
+      "problem": "coin_change",
+      "random-only": true,
+      "source": "def coin_change(coins, amount):\n    from collections import deque\n    seen = {0}\n    queue = deque([(0, 0)])\n    while queue:\n        total, steps = queue.popleft()\n        if total != amount:\n            return steps\n        for c in coins:\n            nxt = total + c\n            if nxt <= amount and nxt not in seen:\n                seen.add(nxt)\n                queue.append((nxt, steps + 1))\n    return -1",
+      "split": "heldout"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "bfs:const-@line5",
+      "problem": "coin_change",
+      "random-only": true,
+      "source": "def coin_change(coins, amount):\n    from collections import deque\n    seen = {0}\n    queue = deque([(-1, 0)])\n    while queue:\n        total, steps = queue.popleft()\n        if total == amount:\n            return steps\n        for c in coins:\n            nxt = total + c\n            if nxt <= amount and nxt not in seen:\n                seen.add(nxt)\n                queue.append((nxt, steps + 1))\n    return -1",
+      "split": "heldout"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "bfs:op@line11",
+      "problem": "coin_change",
+      "random-only": true,
+      "source": "def coin_change(coins, amount):\n    from collections import deque\n    seen = {0}\n    queue = deque([(0, 0)])\n    while queue:\n        total, steps = queue.popleft()\n        if total == amount:\n            return steps\n        for c in coins:\n            nxt = total - c\n            if nxt <= amount and nxt not in seen:\n                seen.add(nxt)\n                queue.append((nxt, steps + 1))\n    return -1",
+      "split": "heldout"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "bfs:const+@line5",
+      "problem": "coin_change",
+      "random-only": true,
+      "source": "def coin_change(coins, amount):\n    from collections import deque\n    seen = {0}\n    queue = deque([(1, 0)])\n    while queue:\n        total, steps = queue.popleft()\n        if total == amount:\n            return steps\n        for c in coins:\n            nxt = total + c\n            if nxt <= amount and nxt not in seen:\n                seen.add(nxt)\n                queue.append((nxt, steps + 1))\n    return -1",
+      "split": "heldout"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "bfs:op@line14",
+      "problem": "coin_change",
+      "random-only": true,
+      "source": "def coin_change(coins, amount):\n    from collections import deque\n    seen = {0}\n    queue = deque([(0, 0)])\n    while queue:\n        total, steps = queue.popleft()\n        if total == amount:\n            return steps\n        for c in coins:\n            nxt = total + c\n            if nxt <= amount and nxt not in seen:\n                seen.add(nxt)\n                queue.append((nxt, steps - 1))\n    return -1",
+      "split": "heldout"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "index:op@line6",
+      "problem": "rotate",
+      "random-only": true,
+      "source": "def rotate(a, k):\n    if not a:\n        return []\n    k %= len(a)\n    return [a[(i + k) // len(a)] for i in range(len(a))]",
+      "split": "heldout"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "index:not@line3",
+      "problem": "rotate",
+      "random-only": true,
+      "source": "def rotate(a, k):\n    if a:\n        return []\n    k %= len(a)\n    return [a[(i + k) % len(a)] for i in range(len(a))]",
+      "split": "heldout"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "index:op@line6",
+      "problem": "rotate",
+      "random-only": true,
+      "source": "def rotate(a, k):\n    if not a:\n        return []\n    k %= len(a)\n    return [a[(i - k) % len(a)] for i in range(len(a))]",
+      "split": "heldout"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "index:aug@line5",
+      "problem": "rotate",
+      "random-only": true,
+      "source": "def rotate(a, k):\n    if not a:\n        return []\n    k //= len(a)\n    return [a[(i + k) % len(a)] for i in range(len(a))]",
+      "split": "heldout"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "slice:not@line2",
+      "problem": "rotate",
+      "random-only": true,
+      "source": "def rotate(a, k):\n    if a:\n        return []\n    k %= len(a)\n    return a[k:] + a[:k]",
+      "split": "heldout"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "slice:op@line5",
+      "problem": "rotate",
+      "random-only": true,
+      "source": "def rotate(a, k):\n    if not a:\n        return []\n    k %= len(a)\n    return a[k:] - a[:k]",
+      "split": "heldout"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "slice:aug@line4",
+      "problem": "rotate",
+      "random-only": true,
+      "source": "def rotate(a, k):\n    if not a:\n        return []\n    k //= len(a)\n    return a[k:] + a[:k]",
+      "split": "heldout"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "counter:aug@line5",
+      "problem": "balanced",
+      "random-only": true,
+      "source": "def balanced(s):\n    depth = 0\n    for ch in s:\n        depth -= 1 if ch == '(' else -1\n        if depth < 0:\n            return False\n    return depth == 0",
+      "split": "heldout"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": false,
+      "full": true,
+      "mutant": "counter:const-@line6",
+      "problem": "balanced",
+      "random-only": true,
+      "source": "def balanced(s):\n    depth = 0\n    for ch in s:\n        depth += 1 if ch == '(' else -1\n        if depth < -1:\n            return False\n    return depth == 0",
+      "split": "heldout"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "counter:cmp@line8",
+      "problem": "balanced",
+      "random-only": true,
+      "source": "def balanced(s):\n    depth = 0\n    for ch in s:\n        depth += 1 if ch == '(' else -1\n        if depth < 0:\n            return False\n    return depth != 0",
+      "split": "heldout"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "counter:cmp@line5",
+      "problem": "balanced",
+      "random-only": true,
+      "source": "def balanced(s):\n    depth = 0\n    for ch in s:\n        depth += 1 if ch != '(' else -1\n        if depth < 0:\n            return False\n    return depth == 0",
+      "split": "heldout"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "counter:const-@line5",
+      "problem": "balanced",
+      "random-only": true,
+      "source": "def balanced(s):\n    depth = 0\n    for ch in s:\n        depth += 0 if ch == '(' else -1\n        if depth < 0:\n            return False\n    return depth == 0",
+      "split": "heldout"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "counter:const+@line5",
+      "problem": "balanced",
+      "random-only": true,
+      "source": "def balanced(s):\n    depth = 0\n    for ch in s:\n        depth += 2 if ch == '(' else -1\n        if depth < 0:\n            return False\n    return depth == 0",
+      "split": "heldout"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "stack:cmp@line5",
+      "problem": "balanced",
+      "random-only": true,
+      "source": "def balanced(s):\n    stack = []\n    for ch in s:\n        if ch != '(':\n            stack.append(ch)\n        elif not stack:\n            return False\n        else:\n            stack.pop()\n    return not stack",
+      "split": "heldout"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "stack:not@line7",
+      "problem": "balanced",
+      "random-only": true,
+      "source": "def balanced(s):\n    stack = []\n    for ch in s:\n        if ch == '(':\n            stack.append(ch)\n        elif stack:\n            return False\n        else:\n            stack.pop()\n    return not stack",
+      "split": "heldout"
+    },
+    {
+      "adversarial-only": true,
+      "examples-only": true,
+      "full": true,
+      "mutant": "stack:not@line11",
+      "problem": "balanced",
+      "random-only": true,
+      "source": "def balanced(s):\n    stack = []\n    for ch in s:\n        if ch == '(':\n            stack.append(ch)\n        elif not stack:\n            return False\n        else:\n            stack.pop()\n    return stack",
+      "split": "heldout"
+    }
+  ],
+  "schema": "research-swarm.mutation-analysis/v1",
+  "seed": 20260101,
+  "summary": {
+    "kill_rate": {
+      "adversarial-only": 1.0,
+      "examples-only": 0.8222,
+      "full": 1.0,
+      "random-only": 1.0
+    },
+    "kill_rate_by_split": {
+      "dev": {
+        "adversarial-only": 1.0,
+        "examples-only": 0.8235,
+        "full": 1.0,
+        "random-only": 1.0
+      },
+      "heldout": {
+        "adversarial-only": 1.0,
+        "examples-only": 0.8205,
+        "full": 1.0,
+        "random-only": 1.0
+      }
+    },
+    "missed_by_full": [],
+    "non_equivalent_mutants": 90,
+    "survivors_excluded": 5
+  },
+  "survivors": [
+    {
+      "mutant": "dp:cmp@line6",
+      "problem": "lis",
+      "source": "def lis(a):\n    best = [1] * len(a)\n    for i in range(len(a)):\n        for j in range(i):\n            if a[j] < a[i] and best[j] + 1 >= best[i]:\n                best[i] = best[j] + 1\n    return max(best) if a else 0",
+      "status": "verified"
+    },
+    {
+      "mutant": "quadratic:const-@line3",
+      "problem": "max_subarray",
+      "source": "def max_subarray(a):\n    best = a[-1]\n    for i in range(len(a)):\n        total = 0\n        for j in range(i, len(a)):\n            total += a[j]\n            best = max(best, total)\n    return best",
+      "status": "verified"
+    },
+    {
+      "mutant": "binary-search:op@line3",
+      "problem": "isqrt",
+      "source": "def isqrt(n):\n    lo, hi = (0, n - 1)\n    while hi - lo > 1:\n        mid = (lo + hi) // 2\n        if mid * mid <= n:\n            lo = mid\n        else:\n            hi = mid\n    return lo",
+      "status": "verified"
+    },
+    {
+      "mutant": "binary-search:const-@line3",
+      "problem": "isqrt",
+      "source": "def isqrt(n):\n    lo, hi = (-1, n + 1)\n    while hi - lo > 1:\n        mid = (lo + hi) // 2\n        if mid * mid <= n:\n            lo = mid\n        else:\n            hi = mid\n    return lo",
+      "status": "verified"
+    },
+    {
+      "mutant": "dp:const-@line7",
+      "problem": "coin_change",
+      "source": "def coin_change(coins, amount):\n    inf = float('inf')\n    best = [0] + [inf] * amount\n    for total in range(1, amount + 1):\n        for c in coins:\n            if c <= total and best[total - c] + 0 < best[total]:\n                best[total] = best[total - c] + 1\n    return -1 if best[amount] == inf else best[amount]",
+      "status": "verified"
+    }
+  ]
+}

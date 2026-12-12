@@ -2,10 +2,16 @@
   "objective": "Implement dot(left, right) in dot.py for lists of integers with exact arithmetic. Return 0 for two empty lists and raise ValueError for unequal lengths. Add a short usage example in USAGE.md.",
   "outputs": ["dot.py", "USAGE.md"],
   "verification_inputs": {
-    "check_dot.py": "from dot import dot\nassert dot([1, 2, 3], [3, 2, 1]) == 10\nassert dot([-2, 6], [4, 3]) == 10\nassert dot([], []) == 0\ntry:\n    dot([1], [])\nexcept ValueError:\n    pass\nelse:\n    raise AssertionError('Expected ValueError for unequal lengths')\n"
+    "check_dot.py": "from dot import dot\nassert dot([1, 2, 3], [3, 2, 1]) == 10\nassert dot([-2, 6], [4, 3]) == 10\nassert dot([], []) == 0\ntry:\n    dot([1], [])\nexcept ValueError:\n    pass\nelse:\n    raise AssertionError('Expected ValueError for unequal lengths')\n",
+    "dot_oracle.py": "def dot(left, right):\n    return sum(map(lambda pair: pair[0] * pair[1], zip(left, right, strict=True)))\n"
   },
   "checks": [
     {"id": "compile", "kind": "code", "argv": ["python", "-m", "py_compile", "dot.py"]},
     {"id": "dot-products", "kind": "math", "argv": ["python", "check_dot.py"]}
+  ],
+  "scientific_checks": [
+    {"id": "dot-correctness", "kind": "code", "output": "dot.py", "function": "dot", "oracle": "dot_oracle.py",
+     "arguments": [{"kind": "integer_list", "min": -20, "max": 20}, {"kind": "integer_list", "min": -20, "max": 20}],
+     "examples": [{"args": [[1, 2, 3], [3, 2, 1]], "expected": 10}, {"args": [[], []], "expected": 0}]}
   ]
 }

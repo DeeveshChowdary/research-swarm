@@ -84,6 +84,12 @@ class BrowserTests(unittest.TestCase):
         expect(page.get_by_text("3 deliverables match the document contract.")).to_be_visible()
         page.get_by_role("button", name="Replay checks").click()
         expect(page.get_by_text("Replay reproduced the result hash.")).to_be_visible(timeout=8000)
+        page.get_by_role("link", name="View evidence and counterexamples").click()
+        expect(page.get_by_role("heading", name="Verification", exact=True)).to_be_visible()
+        expect(page.get_by_role("heading", name="Acceptance criteria")).to_be_visible()
+        expect(page.get_by_text("Mock agents", exact=True).first).to_be_visible()
+        page.get_by_role("link", name="Open swarm run").click()
+        page.get_by_role("tab", name="Verification").click()
         page.get_by_role("tab", name="Verification").press("Home")
         expect(page.get_by_role("tab", name="Swarm")).to_have_attribute("aria-selected", "true")
 

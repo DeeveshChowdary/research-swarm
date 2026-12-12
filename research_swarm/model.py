@@ -101,14 +101,15 @@ def finite_number(value: Any) -> bool:
 
 
 def validate_spec(spec: Any) -> dict:
-    object_fields(spec, {"objective", "outputs", "checks"}, {"inputs", "verification_inputs"}, "task")
+    object_fields(spec, {"objective", "outputs", "checks"}, {"inputs", "verification_inputs", "scientific_checks"}, "task")
     string(spec["objective"], "objective")
     inputs = files(spec.get("inputs", {}))
     verification_inputs = files(spec.get("verification_inputs", {}))
     outputs = [artifact_path(path) for path in strings(spec["outputs"], "outputs", nonempty=True)]
     disjoint_paths([*inputs, *verification_inputs, *outputs])
     checks = spec["checks"]
-    require(isinstance(checks, list) and bool(checks), "Provide at least one independent check")
+    require(isinstance(checks, list) and (bool(checks) or bool(spec.get("scientific_checks"))),
+            "Provide at least one independent check")
     names = set()
     for check in checks:
         object_fields(
@@ -131,10 +132,15 @@ def validate_spec(spec: Any) -> dict:
                 object_fields(bounds, set(), {"min", "max"}, "metric bounds")
                 require(bool(bounds) and all(finite_number(n) for n in bounds.values()), "Metric bounds must be finite")
                 require(bounds.get("min", -math.inf) <= bounds.get("max", math.inf), "Metric min exceeds max")
-    return {
+    validated = {
         "objective": spec["objective"], "inputs": inputs, "verification_inputs": verification_inputs,
         "outputs": outputs, "checks": checks,
     }
+    if "scientific_checks" in spec:
+        from .verification.integration import validate_checks
+
+        validated["scientific_checks"] = validate_checks(spec["scientific_checks"], outputs, inputs, verification_inputs)
+    return validated
 
 
 def validate_plan(plan: Any, spec: dict, capabilities: set[str], workers: set[str] | None = None) -> dict:

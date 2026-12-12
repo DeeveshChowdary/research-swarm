@@ -8,6 +8,7 @@
   <link rel="icon" href="/icon.png">
   <link rel="stylesheet" href="/style.css">
   <script src="/app.js" defer></script>
+  <script src="/verification.js" defer></script>
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
@@ -20,6 +21,7 @@
       <span class="nav-label">Workspace</span>
       <a href="#runs" id="runs-link"><span class="nav-icon icon-grid" aria-hidden="true"></span>Research runs</a>
       <a href="#pool" id="pool-link"><span class="nav-icon icon-layers" aria-hidden="true"></span>Model pool</a>
+      <a href="#verification" id="verification-link"><span class="nav-icon icon-grid" aria-hidden="true"></span>Verification</a>
     </nav>
     <footer class="side-footer">
       <a href="https://github.com/DeeveshChowdary/research-swarm#web-dashboard">Setup guide <span aria-hidden="true">↗</span></a>
@@ -81,6 +83,7 @@
         </section>
         <div id="pool-content"><p class="empty">Loading model pool…</p></div>
       </div>
+      <div id="verification-view" hidden></div>
       <p id="announcement" class="sr-only" role="status" aria-live="polite"></p>
     </main>
   </div>

@@ -28,11 +28,12 @@ def _gateways(raw: dict) -> dict:
         identifier(name, "gateway name")
         object_fields(
             entry, {"kind", "base_url", "key_env", "network", "image", "free_only", "strict_pinning"},
-            {"catalog_url"}, "gateway",
+            {"catalog_url", "simulation"}, "gateway",
         )
         require(entry["kind"] in KINDS, f"Unsupported gateway adapter: {entry['kind']}")
         require(entry["free_only"] is True and entry["strict_pinning"] is True,
                 "Require an exclusively free gateway with strict model pinning")
+        require(type(entry.get("simulation", False)) is bool, "Gateway simulation must be boolean")
         endpoint(entry["base_url"], "Gateway base URL")
         if "catalog_url" in entry:
             endpoint(entry["catalog_url"], "Gateway catalog URL")

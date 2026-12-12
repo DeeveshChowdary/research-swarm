@@ -34,7 +34,7 @@ else:
 def scope(worker: dict, gateway: dict) -> str:
     return digest({**assignment(worker), "kind": gateway["kind"], "endpoint": gateway["base_url"],
                    "credential_source": gateway["key_env"], "catalog_id": worker.get("catalog_id"),
-                   "provider_alias": worker.get("provider_alias")})
+                   "provider_alias": worker.get("provider_alias"), "simulation": gateway.get("simulation", False)})
 
 
 def _reported_context(row: dict) -> int | None:
@@ -96,6 +96,7 @@ class ModelPool:
             if now - snapshot.get("checked", 0) > CATALOG_TTL:
                 snapshot = {}
             gateways[name] = {"kind": settings["kind"], "connected": snapshot.get("connected"),
+                              "simulation": settings.get("simulation", False),
                               "checked": snapshot.get("checked"), "error": snapshot.get("error")}
             targets[name] = snapshot.get("models", {})
         groups = {}

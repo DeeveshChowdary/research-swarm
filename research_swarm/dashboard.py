@@ -31,6 +31,7 @@ STATIC = {
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
     "/icon.png": ("icon.png", "image/png"),
+    "/verification.js": ("verification.js", "text/javascript; charset=utf-8"),
 }
 
 
@@ -67,6 +68,7 @@ def worker_description(worker: dict, gateways: dict | None = None) -> dict:
     return {
         "id": worker["id"], "name": worker["id"], "role": "worker",
         "kind": gateway["kind"] if gateway else "omniroute" if "route" in worker else "mock",
+        "simulation": bool(gateway and gateway.get("simulation")),
         "model": worker.get("model", worker.get("route")), "route": worker.get("route"),
         "gateway": worker.get("gateway"), "provider": worker.get("provider"),
         "capabilities": worker["capabilities"], "enabled": worker.get("enabled", True),
@@ -179,10 +181,15 @@ class Dashboard:
         if status == "running" and not operation and not store.is_active(record["id"]):
             status = "interrupted"
         receipt = store.checkpoint(record["id"], "verification")
+        evidence = store.checkpoint(record["id"], "scientific-result")
+        mode = run_mode(record["config"])
+        execution = store.execution_source(record["id"], record["config"])
         return {
             "id": record["id"], "objective": record["spec"]["objective"], "created": record["created"],
-            "status": status, "mode": run_mode(record["config"]), "operation": operation,
-            "verified": bool(receipt and receipt["passed"]), "error": record["error"],
+            "status": status, "mode": mode, "execution": execution, "operation": operation,
+            "scientific_verification": evidence,
+            "verified": bool(receipt and receipt["passed"] and (not evidence or evidence["status"] == "verified")),
+            "error": record["error"],
         }
 
     def detail(self, store: Store, record: dict, after: int) -> dict:
@@ -396,6 +403,13 @@ def make_server(dashboard: Dashboard, port: int) -> ThreadingHTTPServer:
             if self.command == "GET" and path in STATIC:
                 filename, media = STATIC[path]
                 self._send(200, files("research_swarm").joinpath("web", filename).read_bytes(), media)
+                return
+            if self.command == "GET" and path.startswith("/api/verification"):
+                from .verification.api import handle as verification_view
+                try:
+                    self._json(200, verification_view(dashboard.root, path))
+                except (LookupError, SwarmError) as exc:
+                    raise APIError(404, str(exc)) from exc
                 return
             with closing(Store(dashboard.root)) as store:
                 if self.command == "GET" and path == "/api/runs":

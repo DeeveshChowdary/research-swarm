@@ -302,3 +302,17 @@ class Store:
         for row in rows:
             yield {"seq": row["seq"], "run": row["run"], "time": row["time"], "event": row["event"],
                    **json.loads(row["body"])}
+
+    def execution_source(self, run: str, config: dict) -> str:
+        gateways = config.get("gateways", {})
+        if not config["supervisors"] and not any("route" in worker for worker in config["workers"]):
+            return "mock"
+        if any(self.checkpoint(run, f"plan:{label}") is not None for label in config["supervisors"]):
+            return "live"
+        for row in self.db.execute("SELECT body FROM events WHERE run = ? AND event = 'gateway_call'", (run,)):
+            call = json.loads(row["body"])
+            if call.get("observed") and call.get("gateway") in gateways and not gateways[call["gateway"]].get("simulation"):
+                return "live"
+        if gateways and all(gateway.get("simulation") for gateway in gateways.values()):
+            return "simulated"
+        return "unverified"
