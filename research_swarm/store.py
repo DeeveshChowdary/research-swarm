@@ -184,6 +184,35 @@ class Store:
             "retry_until": retry_until,
         }
 
+    def provider_quota(self, provider: str, now: float) -> tuple[int, int, int]:
+        return tuple(self.db.execute(
+            "SELECT COALESCE(SUM(CASE WHEN time > ? OR (finished = 0 AND time > ?) THEN requests END), 0), "
+            "COALESCE(SUM(requests), 0), COALESCE(SUM(finished = 0 AND time > ?), 0) "
+            "FROM model_usage WHERE provider = ? AND time > ?",
+            (now - 60, now - 600, now - 600, provider, now - 86400),
+        ).fetchone())
+
+    def available_model_slots(self, worker: dict) -> tuple[int, int] | None:
+        now = time.time()
+        quota = self.model_quota(worker)
+        minute, day, active = self.provider_quota(worker["provider"], now)
+        blocked = (quota["retry_until"] > now or
+                   (quota["rpm"] is not None and quota["minute_used"] >= quota["rpm"]) or
+                   (quota["rpd"] is not None and quota["day_used"] >= quota["rpd"]))
+        if blocked:
+            return None
+        limit = worker.get("provider_concurrency", 1) - active
+        limit = min(limit, worker.get("provider_rpm", minute + limit) - minute,
+                    worker.get("provider_rpd", day + limit) - day)
+        if limit <= 0:
+            return None
+        model_active = self.db.execute(
+            "SELECT COUNT(*) FROM model_usage WHERE provider = ? AND model = ? AND finished = 0 AND time > ?",
+            (worker["provider"], worker["model"], now - 600),
+        ).fetchone()[0]
+        slots = worker.get("concurrency", 1) - model_active
+        return (slots, limit) if slots > 0 else None
+
     def reserve_model(self, worker: dict, desired: int, *, minimum: int = 1,
                       machine_capacity: int | None = None) -> tuple[int, int] | None:
         with self.db:
@@ -205,11 +234,7 @@ class Store:
             room = min(desired, rpm - quota["minute_used"] if rpm else desired,
                        rpd - quota["day_used"] if rpd else desired)
             if worker.get("provider_rpm") or worker.get("provider_rpd"):
-                minute, day = self.db.execute(
-                    "SELECT COALESCE(SUM(CASE WHEN time > ? OR (finished = 0 AND time > ?) THEN requests END), 0), "
-                    "COALESCE(SUM(requests), 0) FROM model_usage WHERE provider = ? AND time > ?",
-                    (now - 60, now - 600, worker["provider"], now - 86400),
-                ).fetchone()
+                minute, day, _ = self.provider_quota(worker["provider"], now)
                 if worker.get("provider_rpm"):
                     room = min(room, worker["provider_rpm"] - minute)
                 if worker.get("provider_rpd"):
@@ -325,7 +350,7 @@ class Store:
 
     def execution_source(self, run: str, config: dict) -> str:
         gateways = config.get("gateways", {})
-        if any(gateway["kind"] not in ("omniroute", "freellmapi", "aihorde") for gateway in gateways.values()):
+        if any(gateway["kind"] not in ("omniroute", "freellmapi", "aihorde", "managed") for gateway in gateways.values()):
             return "historical_local"
         if not config["supervisors"] and not any("route" in worker for worker in config["workers"]):
             return "mock"

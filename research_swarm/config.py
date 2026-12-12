@@ -27,6 +27,13 @@ def _gateways(raw: dict) -> dict:
     result = {}
     for name, entry in raw.items():
         identifier(name, "gateway name")
+        if isinstance(entry, dict) and entry.get("kind") == "managed":
+            from .managed import validate_settings
+
+            validate_settings(entry)
+            require(name == entry["service"], "Managed provider must use its service name")
+            result[name] = entry.copy()
+            continue
         horde = isinstance(entry, dict) and entry.get("kind") == "aihorde"
         object_fields(entry, {"kind", "base_url", "free_only", "strict_pinning"}
                       | (set() if horde else {"key_env"}),
@@ -133,6 +140,12 @@ def load_config(raw: dict, *, fixture: bool, allow_paid: bool) -> dict:
             if kind == "aihorde":
                 require(fixture and provider == "aihorde" and route == worker["model"] and caps == ["math"]
                         and worker.get("provider_concurrency", 1) == 1, "AI Horde supports the public fixed math trial")
+            if kind == "managed":
+                from .managed import CAPABILITIES, worker_for
+
+                expected = worker_for(worker["gateway"], worker["route"], caps)
+                require(worker == expected and set(caps) <= set(CAPABILITIES),
+                        "Managed worker assignments and limits are fixed")
             for key, maximum in (("context_limit", 10000000), ("rpm", 100000), ("rpd", 10000000),
                                  ("provider_rpm", 100000), ("provider_rpd", 10000000)):
                 if key in worker:
@@ -183,7 +196,7 @@ def load_config(raw: dict, *, fixture: bool, allow_paid: bool) -> dict:
 
     verifier_image = raw.get("verifier_image")
     if verifier_image is not None or supervisors or routes or any(
-        gateway["kind"] != "aihorde" for gateway in gateways.values()
+        gateway["kind"] not in ("aihorde", "managed") for gateway in gateways.values()
     ) or not fixture:
         string(verifier_image, "verifier_image")
     config = {

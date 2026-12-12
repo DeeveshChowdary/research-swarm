@@ -521,7 +521,10 @@ async function loadPool() {
   try {
     [store.pool, store.onboarding] = await Promise.all([api("/pool"), api("/onboarding")]);
     modelStatus();
-    if (store.page === "pool") renderPool();
+    if (store.page === "pool") {
+      renderPool();
+      if (store.onboarding.scanning.length || store.onboarding.trial.state === "benchmarking") watchHostedTrial();
+    }
   } catch (error) {
     fail($("page-error"), error.message);
   }
@@ -530,54 +533,82 @@ async function loadPool() {
 function onboardingSection() {
   const data = store.onboarding;
   if (!data) return null;
-  const checks = data.keyless;
-  const trial = data.trial;
-  const primary = new Set(["aihorde", "kilo-gateway", "groq", "gemini", "cloudflare-ai", "openrouter"]);
-  const rows = data.providers.filter((row) => row.id !== "ollama");
+  const {capacity, providers: observed} = data.managed;
+  const liveTrial = data.trial;
+  const readyPublic = Object.values(observed).flatMap((provider) =>
+    provider.routes.filter((route) => route.status === "ready" && route.capabilities.includes("math")));
   function providerRow(row) {
-    const snapshot = data.keyless_catalogs[row.id];
+    const snapshot = observed[row.id];
+    const scanning = data.scanning.includes(row.id);
+    const connected = data.connected_keys.includes(row.id);
+    const label = scanning ? "Checking" : snapshot?.ready ? snapshot.ready + " ready routes"
+      : snapshot?.connected ? "Connected · no ready routes" : snapshot?.connected === false ? "Connection failed"
+        : row.action === "connect" ? "Key needed" : row.action === "keyless" ? "Not yet checked" : row.integration;
+    const keyForm = row.action === "connect" ? node("form",
+      {class: "provider-key-form stack", "data-provider": row.id, method: "post"},
+      node("label", {class: "field"}, row.credential, node("input", {
+        name: "credential", type: "password", autocomplete: "off", maxlength: 4096, required: "",
+      })),
+      row.account ? node("label", {class: "field"}, "Account ID",
+        node("input", {name: "account", autocomplete: "off", required: "", maxlength: 32})) : null,
+      node("label", {class: "approval"}, node("input", {name: "confirm_free", type: "checkbox", required: ""}),
+        "This key has no paid billing or overages."),
+      node("div", {class: "row"}, node("button", {class: "button button-neutral", type: "submit",
+        disabled: scanning ? "" : null}, connected ? "Replace key" : "Connect and benchmark"),
+        connected ? node("button", {class: "button button-neutral", type: "button", "data-action": "disconnect-provider",
+          "data-provider": row.id, disabled: scanning ? "" : null}, "Disconnect") : null)) : null;
     return node("article", {class: "provider-card"}, node("strong", {}, row.name),
-      node("div", {class: "row"}, badge("neutral", row.access),
-        snapshot?.connected ? badge("ready", "Catalog connected")
-          : badge("neutral", row.policy === "avoid" ? "Excluded" : "Unverified")),
-      node("p", {}, row.links.join(" · ") + (row.quota ? " · " + row.quota : "")),
-      snapshot?.error && row.id !== "aihorde" ? node("p", {}, snapshot.error) : null,
-      snapshot?.connected && row.id !== "aihorde" ? node("details", {},
-        node("summary", {}, snapshot.models.length + " advertised zero-price routes"),
-        snapshot.models.map((model) => node("div", {}, node("code", {}, model), " · Catalog only"))) : null,
-      row.signup ? node("a", {href: row.signup, target: "_blank", rel: "noopener noreferrer"},
-        row.id === "aihorde" ? "Optional account" : "Provider setup") : null);
+      node("div", {class: "row"}, badge("neutral", row.tier), badge(snapshot?.ready ? "ready" : "neutral", label)),
+      node("p", {}, "Billing · " + row.billing),
+      node("p", {}, "Allowance · " + row.quota),
+      node("p", {}, "Models · " + row.models),
+      node("p", {}, "Integration · " + row.integration),
+      row.action !== "keyless" && row.action !== "connect" ? node("p", {}, "Credentials · " + row.credential) : null,
+      row.signup ? node("a", {href: row.signup, target: "_blank", rel: "noopener noreferrer"}, row.action === "keyless"
+        ? "Provider API information" : "Signup / API keys") : null,
+      row.source ? node("a", {href: row.source, target: "_blank", rel: "noopener noreferrer"}, "Free-tier terms") : null,
+      snapshot?.error ? notice(snapshot.error, "error") : null,
+      snapshot?.routes.length ? node("details", {class: "record"},
+        node("summary", {}, snapshot.routes.length + " discovered routes"),
+        snapshot.routes.map((route) => node("div", {class: "model-entry"},
+          node("div", {class: "row"}, node("code", {}, route.model), badge(route.status),
+            route.capabilities.length ? node("span", {class: "subtle"}, route.capabilities.join(", ")) : null),
+          route.benchmark ? Object.values(route.benchmark.errors).map((error) => node("p", {}, error)) : null))) : null,
+      keyForm);
   }
+  const accountRows = data.providers.filter((row) => row.action === "connect" || row.action === "register");
+  const pending = data.providers.filter((row) => row.action !== "keyless" && !accountRows.includes(row));
   return node("section", {class: "panel pool-section"},
     heading("Provider onboarding", badge("neutral", data.inference_mode)),
-    node("p", {}, "Hosted APIs only. Free worker routes are pinned to exact models. " +
-      "This host allows up to " + data.host_capacity + " concurrent executors before provider limits."),
-    node("p", {}, "Create provider keys in the provider console and install them in your free-only gateway. " +
-      "Gateway access tokens entered below stay in this dashboard process until restart."),
+    node("p", {}, capacity.verified_models + " verified models · " + capacity.distinct_models + " available now · " +
+      capacity.available_worker_slots + " available concurrent worker slots"),
+    Object.keys(data.managed.models).length ? node("details", {class: "record"},
+      node("summary", {}, "Verified models and independent routes"),
+      Object.entries(data.managed.models).map(([model, routes]) => node("div", {class: "model-entry"},
+        node("code", {}, model), node("p", {}, routes.map((route) => route.provider + " via " + route.gateway).join(" · "))))) : null,
+    node("div", {class: "row"}, button("Check keyless connections", "check-keyless"),
+      node("label", {}, "Trial worker limit ",
+        node("select", {id: "trial-limit", "aria-label": "Trial worker limit"},
+          data.limits.map((limit) => node("option", {value: limit}, String(limit))))),
+      button("Run hosted math trial", "hosted-trial", "primary",
+        {disabled: liveTrial.state === "benchmarking" || readyPublic.length < 2})),
+    liveTrial.state === "queued" ? node("a", {href: "#run/" + liveTrial.id}, "Open hosted trial") : null,
+    liveTrial.error ? notice(liveTrial.error, "error") : null,
+    node("div", {class: "provider-grid"}, data.providers.filter((row) => row.action === "keyless").map(providerRow)),
+    heading("Accounts and API keys"),
+    node("p", {}, "Provider keys stay in this dashboard process until restart. Connecting checks the account, benchmarks " +
+      "eligible routes, and adds passing models to the swarm."),
+    node("div", {class: "provider-grid"}, accountRows.map(providerRow)),
+    Object.keys(data.gateways).length ? heading("Existing gateway tokens") : null,
     Object.entries(data.gateways).map(([name, gateway]) => node("form",
       {class: "row credential-form", "data-gateway": name, method: "post"},
       node("label", {class: "field"}, name + " gateway token",
         node("input", {name: "credential", type: "password", autocomplete: "off", maxlength: 4096,
           placeholder: gateway.credential_present ? "Token present" : "Paste gateway token"})),
       node("button", {class: "button button-neutral", type: "submit"}, "Set session token"))),
-    node("div", {class: "row"}, button("Check keyless connections", "check-keyless"),
-      node("label", {}, "Trial worker limit ",
-        node("select", {id: "trial-limit", "aria-label": "Trial worker limit"},
-          data.limits.map((limit) => node("option", {value: limit}, String(limit))))),
-      button("Run hosted math trial", "hosted-trial", "primary", {disabled: trial.state === "benchmarking"})),
-    trial.state === "queued" ? node("a", {href: "#run/" + trial.id}, "Open hosted trial") : null,
-    trial.state === "benchmarking" ? notice("Benchmarking exact hosted models…") : null,
-    trial.error ? notice(trial.error, "error") : null,
-    checks.error ? notice(checks.error, "error") : null,
-    checks.connected ? node("details", {class: "record"},
-      node("summary", {}, checks.models.length + " AI Horde catalog entries"),
-      checks.models.map((name) => node("div", {class: "row"}, node("code", {}, name),
-        badge(data.models[name]?.status || "unverified",
-          data.models[name]?.status?.replaceAll("-", " ") || "Catalog only")))) : null,
-    node("div", {class: "provider-grid"}, rows.filter((row) => primary.has(row.id)).map(providerRow)),
-    node("details", {class: "record"}, node("summary", {}, "Other upstream provider listings"),
-      node("p", {}, "Published allowances can change. Entries require account, terms, and route checks before use."),
-      node("div", {class: "provider-grid"}, rows.filter((row) => !primary.has(row.id)).map(providerRow))));
+    node("details", {class: "record"}, node("summary", {}, "Other offers and onboarding blockers"),
+      node("div", {class: "provider-grid"}, pending.map(providerRow))),
+    node("a", {href: "/api/onboarding/audit", download: "provider-audit.json"}, "Download the complete upstream audit"));
 }
 
 function updateForm() {
@@ -899,11 +930,19 @@ $("pool-content").addEventListener("click", async (event) => {
       if (action === "check-keyless") {
         store.onboarding = await api("/onboarding/check", "POST", {});
         renderPool();
+        watchHostedTrial();
       } else {
         store.onboarding.trial = await api("/onboarding/trial", "POST", {workers: Number($("trial-limit").value)});
         renderPool();
         watchHostedTrial();
       }
+    } catch (error) {
+      renderPool(error.message, "error");
+    }
+  } else if (action === "disconnect-provider") {
+    try {
+      store.onboarding = await api("/onboarding/provider", "PUT", {provider: control.dataset.provider, credential: ""});
+      await loadPool();
     } catch (error) {
       renderPool(error.message, "error");
     }
@@ -923,16 +962,38 @@ $("pool-content").addEventListener("click", async (event) => {
   }
 });
 async function watchHostedTrial() {
-  if (store.page !== "pool") return;
+  if (store.page !== "pool" || store.watchingPool) return;
+  store.watchingPool = true;
   try {
-    store.onboarding = await api("/onboarding");
-    renderPool();
-    if (store.onboarding.trial.state === "benchmarking") setTimeout(watchHostedTrial, 1800);
+    [store.onboarding, store.pool] = await Promise.all([api("/onboarding"), api("/pool")]);
+    modelStatus();
+    if (!document.activeElement.closest(".provider-key-form, .credential-form")) renderPool();
+    if (store.onboarding.scanning.length || store.onboarding.trial.state === "benchmarking")
+      setTimeout(watchHostedTrial, 1800);
   } catch (error) {
     renderPool(error.message, "error");
+  } finally {
+    store.watchingPool = false;
   }
 }
 $("pool-content").addEventListener("submit", async (event) => {
+  if (event.target.matches(".provider-key-form")) {
+    event.preventDefault();
+    const {provider} = event.target.dataset;
+    const fields = event.target.elements;
+    const input = fields.credential;
+    const request = api("/onboarding/provider", "PUT", {provider, credential: input.value,
+      account: fields.account?.value || "", confirm_free: fields.confirm_free.checked});
+    input.value = "";
+    try {
+      store.onboarding = await request;
+      renderPool("Provider key accepted for checks.", "success");
+      watchHostedTrial();
+    } catch (error) {
+      renderPool(error.message, "error");
+    }
+    return;
+  }
   if (event.target.matches(".credential-form")) {
     event.preventDefault();
     const {gateway} = event.target.dataset;

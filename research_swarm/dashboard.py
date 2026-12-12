@@ -5,7 +5,6 @@ import logging
 import os
 import re
 import threading
-import time
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -15,9 +14,9 @@ from importlib.resources import files
 from pathlib import Path, PurePosixPath
 from urllib.parse import parse_qs, urlsplit
 
-from . import demo, objectives, remote_trial
+from . import demo, managed, objectives, provider_pool, remote_trial
 from .config import load_config
-from .gateways import KiloCatalog, adapter, gateway_token, set_gateway_token
+from .gateways import credential_version, gateway_token, set_gateway_token
 from .inference import MODE
 from .model import SUPERVISORS, SwarmError, artifact_path, canonical, object_fields, require, string
 from .orchestrator import Orchestrator
@@ -109,54 +108,82 @@ class Dashboard:
         self.operations: dict[str, str] = {}
         self.lock = threading.Lock()
         self.pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix="swarm-job")
-        self.onboarding_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="swarm-onboarding")
+        self.onboarding_pool = ThreadPoolExecutor(max_workers=6, thread_name_prefix="swarm-onboarding")
         self.trial = {}
+        self.managed = {"aihorde": remote_trial.GATEWAY, **{
+            name: managed.settings(name) for name, policy in managed.SERVICES.items() if policy.get("anonymous")
+        }}
+        self.scanning = set()
 
     def close(self) -> None:
         self.onboarding_pool.shutdown()
         self.pool.shutdown()
-        for settings in (self.config or {}).get("gateways", {}).values():
-            set_gateway_token(settings, None)
+        for settings in [*(self.config or {}).get("gateways", {}).values(), *self.managed.values()]:
+            if "key_env" in settings:
+                set_gateway_token(settings, None)
 
     def inspect_keyless(self) -> None:
-        with closing(Store(self.root)) as store:
-            snapshots = {}
-            for name, client in (("aihorde", adapter(remote_trial.GATEWAY)), ("kilo-gateway", KiloCatalog())):
-                available = []
-                error = None
-                try:
-                    rows = client.catalog()
-                    available = sorted(model for model, row in rows.items()
-                                       if name != "aihorde" or row.get("owned_by") == "aihorde")
-                except SwarmError as exc:
-                    error = str(exc)
-                snapshots[name] = {"connected": error is None, "models": available, "error": error, "checked": time.time()}
-            store.save_setting("keyless_discovery", snapshots)
+        with self.lock:
+            for name, settings in self.managed.items():
+                self._queue_scan(name, settings)
+
+    def _queue_scan(self, name, settings):
+        if name not in self.scanning:
+            self.scanning.add(name)
+            self.onboarding_pool.submit(self._scan, name, settings)
+
+    def _scan(self, name, settings):
+        try:
+            provider_pool.scan(self.root, name, settings)
+        finally:
+            with self.lock:
+                self.scanning.discard(name)
 
     def onboarding(self, store: Store) -> dict:
-        provider_rows = json.loads(files("research_swarm").joinpath("web", "providers.json").read_text(encoding="utf-8"))
+        provider_rows = json.loads(files("research_swarm").joinpath("web", "provider-checklist.json").read_text(encoding="utf-8"))
         settings = (self.config or {}).get("gateways", {})
-        config = self._live_config(store) if self.config else {}
-        snapshots = {name: row for name, row in (store.setting("keyless_discovery") or {}).items()
-                     if isinstance(row, dict) and time.time() - row.get("checked", 0) <= 300}
-        observed = snapshots.get("aihorde", {})
-        models = {}
-        if observed.get("models"):
-            try:
-                raw = remote_trial.configuration({model: {"owned_by": "aihorde"} for model in observed["models"]}, 10)
-                pool = ModelPool(store, load_config(raw, fixture=True, allow_paid=False)).status()
-                models = {group["model"]: group["routes"][0] for group in pool["models"]}
-            except SwarmError:
-                pass
         with self.lock:
             trial = self.trial.copy()
+            configured = self.managed.copy()
+            scanning = sorted(self.scanning)
+        observed = provider_pool.measured_view(store, configured, self._configured_ready_workers(store))
         return {
             "inference_mode": MODE, "limits": remote_trial.LIMITS, "host_capacity": worker_capacity(100),
-            "providers": provider_rows, "keyless": observed, "keyless_catalogs": snapshots, "models": models, "trial": trial,
+            "providers": provider_rows, "managed": observed, "trial": trial, "scanning": scanning,
             "gateways": {name: {"kind": row["kind"], "credential_present": bool(gateway_token(row))}
                          for name, row in settings.items()},
-            "configured_workers": len(config.get("workers", [])),
+            "connected_keys": [name for name, setup in configured.items() if credential_version(setup)],
         }
+
+    def save_provider_key(self, store: Store, body: dict) -> dict:
+        object_fields(body, {"provider", "credential"}, {"account", "confirm_free"}, "provider key")
+        name, token, account = body["provider"], body["credential"], body.get("account", "")
+        require(isinstance(name, str) and name in managed.SERVICES and not managed.SERVICES[name].get("anonymous"),
+                "Choose an account-based provider with a supported free-only integration")
+        require(isinstance(token, str) and len(token) <= 4096 and all(33 <= ord(char) <= 126 for char in token),
+                "Provider key must be a token with no whitespace")
+        require(isinstance(account, str), "Invalid account ID")
+        with self.lock:
+            if name in self.scanning:
+                raise APIError(409, "Wait for this provider's current check before changing its key")
+            old = self.managed.get(name)
+            if token:
+                require(body.get("confirm_free") is True, "Confirm the key belongs to an account without paid usage")
+                setup = managed.settings(name, account)
+                if old:
+                    set_gateway_token(old, None)
+                set_gateway_token(setup, token)
+                self.managed[name] = setup
+                self._queue_scan(name, setup)
+            elif old:
+                set_gateway_token(old, None)
+                self.managed.pop(name)
+        return self.onboarding(store)
+
+    def _managed_configuration(self, store, *, public=False, limit=10):
+        with self.lock:
+            configured = self.managed.copy()
+        return provider_pool.configuration(store, configured, public=public, limit=limit)
 
     def save_credential(self, store: Store, body: dict) -> dict:
         object_fields(body, {"gateway", "credential"}, set(), "gateway credential")
@@ -185,8 +212,15 @@ class Dashboard:
     def _prepare_public_trial(self, limit: int) -> None:
         try:
             with closing(Store(self.root)) as store:
-                self.inspect_keyless()
-                spec, config = remote_trial.prepare(store, limit)
+                config = self._managed_configuration(store, public=True, limit=limit)
+                distinct = {}
+                for worker in config["workers"]:
+                    if store.available_model_slots(worker):
+                        distinct.setdefault(provider_pool.canonical_model(worker["model"]), worker)
+                spec = remote_trial.spec(list(distinct.values())[:32])
+                selected = list(distinct.values())[:32]
+                config["workers"] = selected
+                config["gateways"] = {worker["gateway"]: config["gateways"][worker["gateway"]] for worker in selected}
                 run = Orchestrator(store).start(spec, config, fixture=True)
             self._queue(run, "execute")
             result = {"state": "queued", "id": run}
@@ -238,7 +272,8 @@ class Dashboard:
         mode = body["mode"]
         require(mode in ("demo", "hosted", "live"), "Choose demo, hosted or live mode")
         native = mode == "live"
-        config = {"workers": objectives.WORKERS} if mode == "demo" else self._live_config(store)
+        config = ({"workers": objectives.WORKERS} if mode == "demo" else
+                  self._hosted_configuration(store) if mode == "hosted" else self._live_config(store))
         if "workers" in body:
             limit = body["workers"]
             require(type(limit) is int and limit in remote_trial.LIMITS, "Choose 10, 25, 50 or 100 workers")
@@ -249,7 +284,8 @@ class Dashboard:
             require(self._ready(store, config), "Check the native logins and benchmark the pinned free workers first")
         if mode == "hosted":
             config = {**config, "supervisors": {}}
-            require(self._hosted_ready(store, config), "Benchmark a pinned free worker for each objective capability first")
+            require(self._has_objective_workers(config["workers"]),
+                    "Benchmark a pinned free worker for each objective capability first")
         run = Orchestrator(store).start(objectives.spec(objective), config, fixture=not native, allow_paid=native)
         self._queue(run, "execute", paced=mode == "demo", cost=native)
         return {"id": run}
@@ -369,13 +405,27 @@ class Dashboard:
         return bool(ModelPool(store, normalized).candidates())
 
     @staticmethod
-    def _hosted_ready(store: Store, config: dict) -> bool:
-        if not config.get("gateways"):
-            return False
-        normalized = load_config({**config, "supervisors": {}}, fixture=True, allow_paid=False)
-        ready = ModelPool(store, normalized).candidates()
-        capabilities = {cap for row in ready.values() for cap in row["capabilities"]}
+    def _has_objective_workers(workers) -> bool:
+        capabilities = {cap for row in workers for cap in row["capabilities"]}
         return {task["capability"] for task in objectives.TASKS} <= capabilities
+
+    def _hosted_configuration(self, store: Store) -> dict:
+        direct = self._managed_configuration(store)
+        direct["workers"] = [worker for worker in direct["workers"] if store.available_model_slots(worker)]
+        pinned = self._configured_ready_workers(store)
+        if not pinned:
+            return direct
+        configured = self._live_config(store)
+        return {**configured, "supervisors": {}, "workers": pinned + direct["workers"],
+                "gateways": {**configured["gateways"], **direct["gateways"]}}
+
+    def _configured_ready_workers(self, store):
+        configured = self._live_config(store) if self.config else {}
+        if not configured.get("gateways"):
+            return []
+        normalized = load_config({**configured, "supervisors": {}}, fixture=True, allow_paid=False)
+        ready = ModelPool(store, normalized).candidates()
+        return [worker for worker in configured["workers"] if worker["id"] in ready]
 
     def model_pool(self, store: Store) -> dict:
         config = self._live_config(store) if self.config else {}
@@ -397,7 +447,7 @@ class Dashboard:
                 "routes": sorted(gateway["free_routes"]) if gateway else [],
             },
             "live_configured": bool(self.config), "live_ready": self._ready(store, config) and self.allow_paid,
-            "hosted_ready": self._hosted_ready(store, config),
+            "hosted_ready": self._has_objective_workers(self._hosted_configuration(store)["workers"]),
             "paid_opt_in": self.allow_paid, "exact_pool": exact,
             "legacy": bool(gateway), "inference_mode": MODE,
         }
@@ -531,6 +581,11 @@ def make_server(dashboard: Dashboard, port: int) -> ThreadingHTTPServer:
                     self._json(200, dashboard.model_pool(store))
                 elif self.command == "GET" and path == "/api/onboarding":
                     self._json(200, dashboard.onboarding(store))
+                elif self.command == "GET" and path == "/api/onboarding/audit":
+                    asset = files("research_swarm").joinpath("web", "provider-audit.json")
+                    self._send(200, asset.read_bytes(), "application/json; charset=utf-8")
+                elif self.command == "PUT" and path == "/api/onboarding/provider":
+                    self._json(200, dashboard.save_provider_key(store, self._body()))
                 elif self.command == "PUT" and path == "/api/onboarding/credential":
                     self._json(200, dashboard.save_credential(store, self._body()))
                 elif self.command == "POST" and path == "/api/onboarding/check":

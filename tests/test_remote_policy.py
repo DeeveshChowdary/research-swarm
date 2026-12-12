@@ -82,7 +82,8 @@ class RemotePolicyTests(unittest.TestCase):
             ):
                 dashboard.submit(store, {"objective": "Compare two algorithms", "mode": "hosted"})
             with (
-                patch("research_swarm.dashboard.ModelPool.candidates", return_value={"worker": raw["workers"][0]}),
+                patch("research_swarm.dashboard.ModelPool.candidates",
+                      return_value={raw["workers"][0]["id"]: raw["workers"][0]}),
                 patch.object(Orchestrator, "start", return_value="run") as start,
                 patch.object(dashboard, "_queue") as queue,
             ):

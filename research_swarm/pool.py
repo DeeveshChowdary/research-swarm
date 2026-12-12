@@ -5,7 +5,7 @@ import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from .gateways import adapter, assignment, credential_version, identity, price_conflict
+from .gateways import adapter, assignment, credential_version, identity
 from .inference import require_remote_target
 from .model import SwarmError, Unavailable, digest, require
 from .runtime import Docker, write_files
@@ -79,7 +79,7 @@ class ModelPool:
                 except SwarmError:
                     continue
                 inventory[model[:192]] = {"owner": provider, "available": route.get("available") is not False,
-                                          "price_conflict": price_conflict(route),
+                                          "price_conflict": client.catalog_price_conflict(route),
                                           "free_advertised": route.get("is_free") is True,
                                           "context_limit": _reported_context(route)}
             for worker in self.config["workers"]:
@@ -88,7 +88,7 @@ class ModelPool:
                 row = rows.get(worker.get("catalog_id", worker["route"]))
                 if row is not None:
                     models[worker["route"]] = {
-                        "advertised": client.advertised(worker, row), "pricing_conflict": price_conflict(row),
+                        "advertised": client.advertised(worker, row), "pricing_conflict": client.catalog_price_conflict(row),
                         "context_limit": _reported_context(row), "owner": row.get("owned_by"),
                         "tool_advertised": "tools" in (row.get("supported_parameters") or []),
                     }
@@ -126,7 +126,7 @@ class ModelPool:
             model = targets[name].get(worker["route"], {})
             probe = measurements.get(scope(worker, self.config["gateways"][name]))
             quota = self.store.model_quota(worker)
-            minimum = 1 if self.config["gateways"][name]["kind"] == "aihorde" else 2
+            minimum = 1 if self.config["gateways"][name]["kind"] in ("aihorde", "managed") else 2
             full = (
                 quota["retry_until"] > now or
                 bool(quota["rpm"] and quota["minute_used"] + minimum > quota["rpm"]) or
@@ -140,7 +140,13 @@ class ModelPool:
             elif model.get("advertised"):
                 status = "advertised"
                 if probe and now - probe["tested"] < PROBE_TTL:
-                    status = "ready" if all(probe["checks"].values()) else "benchmark-failed"
+                    if self.config["gateways"][name]["kind"] == "managed":
+                        from .managed import measured_capabilities
+
+                        passed = set(worker["capabilities"]) <= set(measured_capabilities(probe))
+                    else:
+                        passed = all(probe["checks"].values())
+                    status = "ready" if passed else "benchmark-failed"
                 if full:
                     status = "cooldown"
             successes, attempts, last_unavailable = reliability.get(worker["id"], (0, 0, 0))

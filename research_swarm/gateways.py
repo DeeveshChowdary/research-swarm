@@ -15,7 +15,7 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 from .inference import require_remote_proxy, require_remote_target
 from .model import SwarmError, Unavailable, canonical, finite_number, require, string
 
-KINDS = ("omniroute", "freellmapi", "aihorde")
+KINDS = ("omniroute", "freellmapi", "aihorde", "managed")
 HORDE_URL = "https://oai.stablehorde.net/v1"
 MAX_RESPONSE = 4 * 1024 * 1024
 FORBIDDEN = {"auto", "default", "fusion", "router", "any"}
@@ -67,7 +67,7 @@ def endpoint(value: str, name: str) -> str:
 def exact_id(value: str, name: str) -> str:
     string(value, name)
     require(
-        bool(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,190}", value))
+        bool(re.fullmatch(r"@?[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,190}", value))
         and not FORBIDDEN.intersection(segment.lower() for segment in value.split("/")),
         f"{name} must be an explicit model identity",
     )
@@ -161,6 +161,9 @@ class Gateway:
     def advertised(self, worker: dict, row: dict) -> bool:
         return row.get("available") is not False
 
+    def catalog_price_conflict(self, row: dict) -> bool:
+        return price_conflict(row)
+
     def route(self, worker: dict) -> str:
         return "/chat/completions"
 
@@ -178,7 +181,7 @@ class Gateway:
             if worker["route"] not in self.checked_routes:
                 row = self.catalog().get(worker.get("catalog_id", worker["route"]))
                 require(row is not None and self.advertised(worker, row), self.admission_error())
-                require(not price_conflict(row), "Gateway catalog reports an incompatible price")
+                require(not self.catalog_price_conflict(row), "Gateway catalog reports an incompatible price")
                 self.checked_routes.add(worker["route"])
             try:
                 result, headers = self._request(
@@ -188,6 +191,8 @@ class Gateway:
             except HTTPError as exc:
                 with exc:
                     details["quota"] = self.quota(exc.headers)
+                    if self.settings["kind"] == "managed" and exc.code == 429:
+                        details["quota"].setdefault("retry_after", 60)
                     details["http_status"] = exc.code
                     if exc.code in (408, 429, 500, 502, 503, 504, 529):
                         details["status"] = "unavailable"
@@ -305,23 +310,9 @@ class AIHorde(Gateway):
         return {"provider": "aihorde", "model": payload.get("model")}
 
 
-class KiloCatalog(Gateway):
-    """Anonymous metadata for Kilo's official explicitly free routes."""
-
-    def __init__(self):
-        super().__init__({"base_url": "https://ai-gateway.kilo.ai/api/v1"}, token="unused")
-
-    def _request(self, resource, body=None, headers=None):
-        require(resource == "/models" and body is None, "Kilo discovery supports catalog requests only")
-        return self._http(resource, None, {})
-
-    def catalog(self) -> dict:
-        return {name: row for name, row in super().catalog().items()
-                if name.endswith(":free") and not price_conflict(row)
-                and isinstance(row.get("pricing"), dict)
-                and row["pricing"].get("prompt") in ("0", 0)
-                and row["pricing"].get("completion") in ("0", 0)}
-
-
 def adapter(settings: dict, **kwargs) -> Gateway:
+    if settings["kind"] == "managed":
+        from .managed import Managed
+
+        return Managed(settings, **kwargs)
     return {"omniroute": OmniRoute, "freellmapi": FreeLLMAPI, "aihorde": AIHorde}[settings["kind"]](settings, **kwargs)

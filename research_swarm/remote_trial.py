@@ -5,7 +5,8 @@ import re
 import time
 from pathlib import Path
 
-from .gateways import HORDE_URL, adapter
+from .gateways import HORDE_URL, adapter, exact_id
+from .inference import require_remote_target
 from .model import SwarmError, canonical, digest, require
 from .verification import verify_artifact
 
@@ -22,14 +23,29 @@ PREFERRED = ("koboldcpp/Llama-3.2-3B-Instruct", "koboldcpp/Qwen2.5-1.5B-Instruct
              "koboldcpp/Apertus-v1.5-8B", "koboldcpp/Qwen3-0.6B", "koboldcpp/Inkling-2-Mini")
 
 
-def configuration(rows: dict, limit: int) -> dict:
-    require(limit in LIMITS, "Choose 10, 25, 50 or 100 workers")
+def horde_workers(rows):
+    models = []
+    for name in dict.fromkeys((*PREFERRED, *sorted(rows))):
+        if name not in rows or rows[name].get("owned_by") != "aihorde":
+            continue
+        try:
+            exact_id(name, "Horde model")
+            require_remote_target("aihorde", name, name)
+        except SwarmError:
+            continue
+        models.append(name)
     workers = [
         {"id": "horde-" + digest(name)[:16], "gateway": "aihorde", "provider": "aihorde",
          "route": name, "model": name, "capabilities": ["math"], "cost": "free", "provider_concurrency": 1,
          "cooldown_seconds": 0, "rpm": 6}
-        for name in PREFERRED if name in rows and rows[name].get("owned_by") == "aihorde"
+        for name in models[:32]
     ]
+    return workers
+
+
+def configuration(rows: dict, limit: int) -> dict:
+    require(limit in LIMITS, "Choose 10, 25, 50 or 100 workers")
+    workers = horde_workers(rows)
     require(len(workers) >= 2, "Fewer than two exact public trial models are advertised")
     return {"inference_mode": "remote_only", "workers": workers, "gateways": {"aihorde": GATEWAY}, "parallelism": limit}
 
@@ -53,9 +69,9 @@ def plan(brief: dict) -> dict:
                       for name, worker in slots.items()]}
 
 
-def answer(worker: dict, prompt: str, audit) -> str:
-    response = adapter(GATEWAY).chat(worker, {"messages": [{"role": "user", "content": prompt}],
-                                            "temperature": 0, "max_tokens": 32}, audit)
+def answer(worker: dict, prompt: str, audit, *, gateway=GATEWAY) -> str:
+    response = adapter(gateway).chat(worker, {"messages": [{"role": "user", "content": prompt}],
+                                            "temperature": 0, "max_tokens": 32 if gateway["kind"] == "aihorde" else 512}, audit)
     choice = response["choices"][0]
     text = choice.get("message", {}).get("content") if isinstance(choice, dict) else None
     match = re.fullmatch(r"(?:(?:[0-9]{1,4} *\+ *){1,12}[0-9]{1,4} *= *|(?:the (?:sum|answer) is) )?"
@@ -81,15 +97,15 @@ def valid_artifacts(outputs: dict) -> bool:
     return bool(outputs)
 
 
-def prepare(store, limit: int) -> tuple[dict, dict]:
-    from .config import load_config
-    from .pool import ModelPool, scope
+def benchmark(store, workers, *, force=False):
+    from .pool import PROBE_TTL, scope
 
-    raw = configuration(adapter(GATEWAY).catalog(), limit)
-    config = load_config(raw, fixture=True, allow_paid=False)
-    pool = ModelPool(store, config)
-    pool.discover()
-    for worker in config["workers"]:
+    existing = store.benchmarks()
+    for worker in workers:
+        target = scope(worker, GATEWAY)
+        prior = existing.get(target)
+        if not force and prior and time.time() - prior["tested"] < (PROBE_TTL if all(prior["checks"].values()) else 900):
+            continue
         reservation = store.reserve_model(worker, 1)
         if reservation is None:
             continue
@@ -104,6 +120,17 @@ def prepare(store, limit: int) -> tuple[dict, dict]:
             checks["attribution"] = bool(calls and calls[-1]["status"] == "passed")
             retry = max((call["quota"].get("retry_after", 0) for call in calls), default=0)
             store.finish_model(reservation[0], len(calls), retry)
-        store.save_benchmark(scope(worker, GATEWAY), {"tested": time.time(), "checks": checks, "errors": errors, "calls": calls})
+        store.save_benchmark(target, {"tested": time.time(), "checks": checks, "errors": errors, "calls": calls})
+
+
+def prepare(store, limit: int) -> tuple[dict, dict]:
+    from .config import load_config
+    from .pool import ModelPool
+
+    raw = configuration(adapter(GATEWAY).catalog(), limit)
+    config = load_config(raw, fixture=True, allow_paid=False)
+    pool = ModelPool(store, config)
+    pool.discover()
+    benchmark(store, config["workers"])
     ready = pool.candidates(refresh=True)
     return spec([worker for worker in config["workers"] if worker["id"] in ready]), raw

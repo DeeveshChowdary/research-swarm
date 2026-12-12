@@ -48,7 +48,11 @@ def require_remote_proxy(settings: dict, url: str) -> None:
 def require_remote_config(config: dict) -> None:
     require(config.get("inference_mode", MODE) == MODE, "inference_mode must be remote_only")
     for settings in config.get("gateways", {}).values():
-        require(settings["kind"] in ("omniroute", "freellmapi", "aihorde"), "Unknown remote gateway adapter")
+        require(settings["kind"] in ("omniroute", "freellmapi", "aihorde", "managed"), "Unknown remote gateway adapter")
+        if settings["kind"] == "managed":
+            from .managed import validate_settings
+
+            validate_settings(settings)
         require_remote_proxy(settings, settings["base_url"])
         if settings.get("catalog_url"):
             require_remote_proxy(settings, settings["catalog_url"])

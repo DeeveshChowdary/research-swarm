@@ -323,7 +323,7 @@ class Orchestrator:
                     ]
                     agent = self._assign(task, config, reliability, failures, active, candidates)
                     while agent and "gateway" in agent:
-                        public = config["gateways"][agent["gateway"]]["kind"] == "aihorde"
+                        public = config["gateways"][agent["gateway"]]["kind"] in ("aihorde", "managed")
                         reservation = self.store.reserve_model(agent, 1 if public else 8, minimum=1 if public else 2,
                                                                machine_capacity=capacity)
                         if reservation:

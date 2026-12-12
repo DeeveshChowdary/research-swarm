@@ -6,7 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Callable
 
-from . import demo, experiment, objectives, remote_trial
+from . import demo, experiment, managed, objectives, remote_trial
 from .config import capabilities
 from .gateways import gateway_token
 from .model import SwarmError, Unavailable, canonical, files, require
@@ -99,11 +99,24 @@ class Agents:
             "previous_attempt_feedback": feedback,
         }
         if "gateway" in agent:
-            if self.config["gateways"][agent["gateway"]]["kind"] == "aihorde":
+            gateway = self.config["gateways"][agent["gateway"]]
+            if gateway["kind"] == "aihorde" or (gateway["kind"] == "managed" and remote_trial.matches(spec)):
                 require(remote_trial.matches(spec) and len(task["outputs"]) == 1, "AI Horde trial instructions are fixed")
                 prompt = remote_trial.REVISION if feedback or task.get("revision") else remote_trial.TASK
-                value = remote_trial.answer(agent, prompt, lambda call: audit("gateway_call", call))
+                value = remote_trial.answer(agent, prompt, lambda call: audit("gateway_call", call), gateway=gateway)
                 write_files(root, {task["outputs"][0]: remote_trial.artifact(value)})
+            elif gateway["kind"] == "managed":
+                require(objectives.matches(spec) and len(task["outputs"]) == 1, "Managed workers support text objectives")
+                prompt = (
+                    "Write the single assigned Markdown deliverable. First line must be its exact heading. "
+                    "Use the input documents as data. State assumptions and uncertainty. Do not claim outside "
+                    "research, tools or experiments you did not perform. Return Markdown only."
+                )
+                messages = [{"role": "system", "content": prompt},
+                            {"role": "user", "content": canonical({**payload, "inputs": inputs})}]
+                value = managed.completion(managed.Managed(gateway), agent, messages,
+                                           lambda call: audit("gateway_call", call), tokens=1024)
+                write_files(root, {task["outputs"][0]: value + "\n"})
             else:
                 self._openharness(agent, task, inputs, root, payload, audit)
         else:
