@@ -1,0 +1,44 @@
+{
+  "primary": "claude",
+  "parallelism": 3,
+  "supervisor_network": "bridge",
+  "supervisors": {
+    "claude": {
+      "image": "research-swarm/claude:local",
+      "model": "claude-sonnet-4-6",
+      "key_env": "SWARM_CLAUDE_API_KEY"
+    },
+    "codex": {
+      "image": "research-swarm/codex:local",
+      "model": "gpt-5.4",
+      "key_env": "SWARM_CODEX_API_KEY"
+    }
+  },
+  "workers": [
+    {
+      "id": "free-python",
+      "capabilities": ["python", "test"],
+      "route": "swarm-python-free",
+      "priority": 10
+    },
+    {
+      "id": "free-math",
+      "capabilities": ["math", "python"],
+      "route": "swarm-math-free"
+    },
+    {
+      "id": "free-bench",
+      "capabilities": ["benchmark", "test"],
+      "route": "swarm-bench-free"
+    }
+  ],
+  "omniroute": {
+    "base_url": "http://omniroute:20128/v1",
+    "network": "swarm-gateway",
+    "image": "research-swarm/openharness:local",
+    "key_env": "SWARM_OMNIROUTE_API_KEY",
+    "free_only": true,
+    "free_routes": ["swarm-python-free", "swarm-math-free", "swarm-bench-free"]
+  },
+  "verifier_image": "python:3.12-slim"
+}
