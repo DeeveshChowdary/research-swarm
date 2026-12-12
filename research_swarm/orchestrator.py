@@ -4,7 +4,7 @@ import json
 import time
 import uuid
 from collections import Counter
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 from .agents import Agents, secret
@@ -32,13 +32,18 @@ def select_worker(task: dict, workers: list[dict], stats: dict, attempts: list[d
     return min(candidates, key=lambda item: item[0])[1] if candidates else None
 
 
-def _attempt(agents: Agents, agent: dict, task: dict, spec: dict, inputs: dict, root: Path, feedback: str | None):
+def _attempt(
+    agents: Agents, agent: dict, task: dict, spec: dict, inputs: dict, root: Path,
+    feedback: str | None, demo_delay: float = 0,
+):
     events = []
 
     def audit(name, details):
         events.append((name, details))
 
     try:
+        if demo_delay:
+            time.sleep(demo_delay)
         output = agents.implement(agent, task, spec, inputs, root, feedback, audit)
         return "passed", None, output, events
     except Unavailable as exc:
@@ -48,9 +53,10 @@ def _attempt(agents: Agents, agent: dict, task: dict, spec: dict, inputs: dict, 
 
 
 class Orchestrator:
-    def __init__(self, store: Store, docker: Docker | None = None):
+    def __init__(self, store: Store, docker: Docker | None = None, *, demo_delay: float = 0):
         self.store = store
         self.docker = docker or Docker()
+        self.demo_delay = demo_delay
 
     def start(self, spec: dict, raw_config: dict, *, fixture: bool = False, allow_paid: bool = False) -> str:
         spec = validate_spec(spec)
@@ -93,6 +99,8 @@ class Orchestrator:
             return saved
         self.store.event(run, "stage_started", {"name": name})
         try:
+            if self.demo_delay and name != "plan":
+                time.sleep(self.demo_delay / 3)
             value = call()
         except Exception as exc:
             self.store.event(run, "stage_failed", {"name": name, "error": str(exc)[:1000]})
@@ -169,14 +177,14 @@ class Orchestrator:
                     self.store.start_attempt(run, task_id, number, agent, local)
                     active[agent["id"]] += 1
                     feedback = failures[-1]["error"] if failures else None
-                    future = pool.submit(_attempt, agents, agent, task, spec, inputs, local, feedback)
+                    future = pool.submit(_attempt, agents, agent, task, spec, inputs, local, feedback, self.demo_delay)
                     submitted[future] = (task_id, number)
                 if not submitted:
                     if exhausted:
                         raise SwarmError(f"Retry budget exhausted for: {', '.join(exhausted)}")
                     raise SwarmError("No eligible workers are available. Resume after provider cooldown.")
-                # Collect in submission order so simultaneous finishes have a stable checkpoint order.
-                for future, (task_id, number) in submitted.items():
+                for future in as_completed(submitted):
+                    task_id, number = submitted[future]
                     status, error, result, events = future.result()
                     self.store.finish_attempt(run, task_id, number, status, error, result, events)
                     if result is not None:

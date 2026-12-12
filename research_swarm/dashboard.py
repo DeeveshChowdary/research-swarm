@@ -1,0 +1,405 @@
+"""Local dashboard service backed by the SQLite experiment store."""
+
+import json
+import logging
+import os
+import re
+import threading
+import urllib.error
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from importlib.resources import files
+from pathlib import Path, PurePosixPath
+from urllib.parse import parse_qs, urlsplit
+
+from . import demo, objectives
+from .config import load_config
+from .model import SUPERVISORS, SwarmError, artifact_path, canonical, object_fields, require, string
+from .orchestrator import Orchestrator
+from .runtime import capture_files
+from .store import Store
+from .verify import manifest
+
+LOG = logging.getLogger(__name__)
+SUPERVISOR_NAMES = {"claude": "Claude Code", "codex": "Codex"}
+STATIC = {
+    "/": ("index.html", "text/html; charset=utf-8"),
+    "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "/style.css": ("style.css", "text/css; charset=utf-8"),
+    "/icon.png": ("icon.png", "image/png"),
+}
+
+
+class APIError(SwarmError):
+    def __init__(self, status: int, message: str):
+        super().__init__(message)
+        self.status = status
+
+
+def run_mode(config: dict) -> str:
+    real_worker_count = sum("route" in worker for worker in config["workers"])
+    real_supervisor_count = len(config["supervisors"])
+    if real_worker_count == real_supervisor_count == 0:
+        return "demo"
+    if real_worker_count == len(config["workers"]) and real_supervisor_count == len(SUPERVISORS):
+        return "live"
+    return "mixed"
+
+
+def supervisor(label: str, config: dict, *, for_run: bool) -> dict:
+    settings = config.get("supervisors", {}).get(label)
+    return {
+        "id": label, "name": SUPERVISOR_NAMES[label], "role": "supervisor",
+        "kind": "native" if settings or not for_run else "mock",
+        "model": settings["model"] if settings else None,
+        "configured": bool(settings),
+        "credential_ready": bool(settings and os.environ.get(settings["key_env"])) if not for_run else None,
+    }
+
+
+def worker_description(worker: dict) -> dict:
+    return {
+        "id": worker["id"], "name": worker["id"], "role": "worker",
+        "kind": "omniroute" if "route" in worker else "mock", "model": worker.get("route"),
+        "capabilities": worker["capabilities"], "enabled": worker.get("enabled", True),
+        "priority": worker.get("priority", 0),
+        "concurrency": worker.get("concurrency", 1), "cooldown_seconds": worker.get("cooldown_seconds", 30),
+    }
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, request, fp, code, message, headers, url):
+        return None
+
+
+class Dashboard:
+    def __init__(
+        self, root: Path, config: dict | None = None, *, allow_paid: bool = False,
+        catalog_url: str | None = None, demo_delay: float = 0.9,
+    ):
+        with closing(Store(root)):
+            pass
+        if config is not None:
+            load_config(config, fixture=False, allow_paid=True)
+        if catalog_url:
+            address = urlsplit(catalog_url)
+            require(
+                address.scheme in ("http", "https") and bool(address.hostname) and address.username is None
+                and address.path == "/v1" and not address.query and not address.fragment,
+                "Catalog URL must be an HTTP(S) endpoint ending in /v1",
+            )
+        self.root = root
+        self.config = config
+        self.allow_paid = allow_paid
+        self.catalog_url = catalog_url
+        self.demo_delay = demo_delay
+        self.operations: dict[str, str] = {}
+        self.lock = threading.Lock()
+        self.pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix="swarm-job")
+
+    def close(self) -> None:
+        self.pool.shutdown()
+
+    def _live_config(self, store: Store) -> dict:
+        require(self.config is not None, "Start the dashboard with --config to connect live providers")
+        override = store.setting("workers")
+        return {**self.config, "workers": override if override is not None else self.config["workers"]}
+
+    def _operation(self, run: str) -> str | None:
+        with self.lock:
+            return self.operations.get(run)
+
+    def _queue(self, run: str, action: str, *, paced: bool = False, cost: bool = False) -> None:
+        with self.lock:
+            if run in self.operations:
+                raise APIError(409, "This run already has an operation in progress")
+            self.operations[run] = action
+            self.pool.submit(self._perform, run, action, paced, cost)
+
+    def _perform(self, run: str, action: str, paced: bool, cost: bool) -> None:
+        try:
+            with closing(Store(self.root)) as store:
+                swarm = Orchestrator(store, demo_delay=self.demo_delay if paced else 0)
+                try:
+                    if action == "replay":
+                        swarm.replay(run)
+                    else:
+                        swarm.resume(run, allow_paid=cost)
+                except (SwarmError, ValueError, OSError) as exc:
+                    store.event(run, "operation_failed", {"action": action, "error": str(exc)[:1000]})
+        except Exception:
+            LOG.exception("Dashboard operation %s failed for %s", action, run)
+        finally:
+            with self.lock:
+                self.operations.pop(run, None)
+
+    def submit(self, store: Store, body: dict) -> dict:
+        object_fields(body, {"objective", "mode"}, {"approve_cost"}, "submission")
+        objective = string(body["objective"], "objective").strip()
+        require(len(objective) <= 3000, "Objective exceeds 3,000 characters")
+        require(body["mode"] in ("demo", "live"), "Choose demo or live mode")
+        fixture = body["mode"] == "demo"
+        config = {"workers": objectives.WORKERS} if fixture else self._live_config(store)
+        if not fixture:
+            require(self.allow_paid and body.get("approve_cost") is True,
+                    "Live supervisors require server-side --allow-paid and explicit cost approval")
+            require(self._ready(config), "Configure the supervisor and gateway credentials in the server environment")
+        run = Orchestrator(store).start(objectives.spec(objective), config, fixture=fixture, allow_paid=not fixture)
+        self._queue(run, "execute", paced=fixture, cost=not fixture)
+        return {"id": run}
+
+    def action(self, store: Store, record: dict, action: str, body: dict) -> dict:
+        object_fields(body, set(), {"approve_cost"} if action == "resume" else set(), "operation")
+        run = record["id"]
+        active = self._operation(run) or store.is_active(run)
+        if active:
+            raise APIError(409, "This run already has an operation in progress")
+        if action == "replay":
+            require(record["status"] == "succeeded", "Only completed runs can be replayed")
+            self._queue(run, action)
+        else:
+            require(record["status"] != "succeeded", "This run is already complete")
+            native = bool(record["config"]["supervisors"])
+            require(not native or (self.allow_paid and body.get("approve_cost") is True),
+                    "Resuming native supervisors requires server-side --allow-paid and explicit cost approval")
+            self._queue(run, action, paced=run_mode(record["config"]) == "demo", cost=native)
+        return {"id": run, "operation": action}
+
+    def summary(self, store: Store, record: dict) -> dict:
+        operation = self._operation(record["id"])
+        status = record["status"]
+        if status == "running" and not operation and not store.is_active(record["id"]):
+            status = "interrupted"
+        receipt = store.checkpoint(record["id"], "verification")
+        return {
+            "id": record["id"], "objective": record["spec"]["objective"], "created": record["created"],
+            "status": status, "mode": run_mode(record["config"]), "operation": operation,
+            "verified": bool(receipt and receipt["passed"]), "error": record["error"],
+        }
+
+    def detail(self, store: Store, record: dict, after: int) -> dict:
+        run = record["id"]
+        summary = self.summary(store, record)
+        status = Orchestrator(store).status(run)
+        plan = store.checkpoint(run, "plan") or {}
+        planned = {task["id"]: task for task in plan.get("tasks", [])}
+        events = list(store.events(run, after=after, limit=250))
+        active_stages = set()
+        last_replay = None
+        last_operation_error = None
+        for row in store.db.execute(
+            "SELECT event, seq, body FROM events WHERE run = ? AND event IN "
+            "('stage_started', 'stage_failed', 'checkpoint_saved', 'replay_passed', 'replay_failed', "
+            "'operation_failed', 'run_running') ORDER BY seq", (run,),
+        ):
+            value = json.loads(row["body"])
+            if row["event"] == "stage_started":
+                active_stages.add(value["name"])
+            elif row["event"] in ("stage_failed", "checkpoint_saved"):
+                active_stages.discard(value["name"])
+            elif row["event"].startswith("replay_"):
+                last_replay = {"seq": row["seq"], "passed": row["event"] == "replay_passed", **value}
+            elif row["event"] == "operation_failed":
+                last_operation_error = value
+            elif row["event"] == "run_running":
+                last_operation_error = None
+                active_stages.clear()
+        tasks = []
+        for task in status["tasks"]:
+            if summary["status"] == "interrupted" and task["status"] == "running":
+                task["status"] = "interrupted"
+            fields = planned[task["id"]]
+            tasks.append({**task, "instruction": fields["instruction"], "capability": fields["capability"],
+                          "outputs": fields["outputs"], "max_attempts": fields.get("max_attempts", 3)})
+        verified = status["verification"]
+        hashes = verified["artifact_sha256"] if verified and summary["status"] == "succeeded" else {}
+        return {
+            **summary, "tasks": tasks, "verification": verified,
+            "artifacts": [{"name": name, "sha256": hash_value} for name, hash_value in hashes.items()],
+            "agents": [*(supervisor(label, record["config"], for_run=True) for label in SUPERVISORS),
+                       *(worker_description(worker) for worker in record["config"]["workers"])],
+            "plan": {"author": plan["author"], "reviewer": plan["reviewer"]} if plan else None,
+            "stages": sorted(active_stages) if summary["status"] == "running" else [],
+            "reviews": {label: store.checkpoint(run, f"result-review:{label}") for label in SUPERVISORS},
+            "last_replay": last_replay, "operation_error": last_operation_error,
+            "events": events, "cursor": events[-1]["seq"] if events else after,
+        }
+
+    def artifact(self, store: Store, record: dict, name: str) -> dict:
+        name = artifact_path(name)
+        require(record["status"] == "succeeded", "Artifacts are available after successful publication")
+        if name not in record["spec"]["outputs"]:
+            raise APIError(404, "Artifact not found")
+        root = store.root / record["id"] / "published"
+        require(not root.is_symlink(), "Published directory is unsafe")
+        data = capture_files(root / "artifacts", [name])
+        expected = store.checkpoint(record["id"], "verification")["artifact_sha256"][name]
+        if manifest(data)[name] != expected:
+            raise APIError(409, "Artifact differs from its verified hash")
+        return {"name": name, "content": data[name], "sha256": expected}
+
+    @staticmethod
+    def _ready(config: dict) -> bool:
+        gateway = config.get("omniroute")
+        return bool(gateway and os.environ.get(gateway["key_env"]) and all(
+            os.environ.get(config.get("supervisors", {}).get(label, {}).get("key_env", "")) for label in SUPERVISORS
+        ))
+
+    def model_pool(self, store: Store) -> dict:
+        config = self._live_config(store) if self.config else {}
+        gateway = config.get("omniroute")
+        return {
+            "supervisors": [supervisor(label, config, for_run=False) for label in SUPERVISORS],
+            "workers": [worker_description(worker) for worker in config.get("workers", [])],
+            "mock_workers": [worker_description(worker) for worker in objectives.WORKERS],
+            "gateway": {
+                "configured": bool(gateway), "credential_ready": bool(gateway and os.environ.get(gateway["key_env"])),
+                "routes": sorted(gateway["free_routes"]) if gateway else [],
+            },
+            "live_configured": bool(self.config), "live_ready": self._ready(config) and self.allow_paid,
+            "paid_opt_in": self.allow_paid,
+        }
+
+    def save_workers(self, store: Store, body: dict) -> dict:
+        object_fields(body, {"workers"}, set(), "pool update")
+        config = {**self._live_config(store), "workers": body["workers"]}
+        load_config(config, fixture=False, allow_paid=True)
+        routes = set(config["omniroute"]["free_routes"])
+        require(all(worker["route"] in routes for worker in body["workers"]),
+                "Every saved worker must use an authorized free route")
+        store.save_setting("workers", body["workers"])
+        return self.model_pool(store)
+
+    def catalog(self, store: Store) -> dict:
+        config = self._live_config(store)
+        gateway = config["omniroute"]
+        require(gateway is not None, "Configure OmniRoute before refreshing its catalog")
+        # The operator sets the endpoint at startup. Browser input cannot choose a destination.
+        token = os.environ.get(gateway["key_env"])
+        require(bool(token), "Set the OmniRoute credential in the server environment")
+        request = urllib.request.Request(
+            (self.catalog_url or gateway["base_url"]) + "/models",
+            headers={"Authorization": "Bearer " + token, "Accept": "application/json"},
+        )
+        try:
+            with urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect()).open(request, timeout=8) as source:
+                payload = source.read(2 * 1024 * 1024 + 1)
+            require(len(payload) <= 2 * 1024 * 1024, "OmniRoute catalog exceeds the response limit")
+            data = json.loads(payload)
+            require(isinstance(data, dict) and isinstance(data.get("data"), list), "Invalid OmniRoute catalog")
+        except (urllib.error.URLError, OSError, ValueError) as exc:
+            raise APIError(502, "Could not read the OmniRoute catalog from this host") from exc
+        advertised = {item["id"] for item in data["data"]
+                      if isinstance(item, dict) and isinstance(item.get("id"), str)}
+        return {"available": sorted(advertised & set(gateway["free_routes"]))}
+
+
+def make_server(dashboard: Dashboard, port: int) -> ThreadingHTTPServer:
+    class Handler(BaseHTTPRequestHandler):
+        server_version = "research-swarm"
+        sys_version = ""
+        timeout = 15
+
+        def log_message(self, fmt, *args):
+            return
+
+        def _send(self, status: int, content: bytes, media: str, *, filename: str | None = None) -> None:
+            self.send_response(status)
+            self.send_header("Content-Type", media)
+            self.send_header("Content-Length", str(len(content)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header(
+                "Content-Security-Policy",
+                "default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'",
+            )
+            if filename:
+                self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+            self.end_headers()
+            self.wfile.write(content)
+
+        def _json(self, status: int, body: dict) -> None:
+            self._send(status, canonical(body).encode(), "application/json; charset=utf-8")
+
+        def _body(self) -> dict:
+            if self.headers.get_content_type() != "application/json":
+                raise APIError(415, "Send an application/json body")
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 1 <= length <= 65536:
+                raise APIError(413, "Request body is empty or exceeds 64 KiB")
+            return json.loads(self.rfile.read(length))
+
+        def _dispatch(self) -> None:
+            port = self.server.server_address[1]
+            hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
+            host = self.headers.get("Host")
+            if host not in hosts:
+                raise APIError(403, "The dashboard accepts local hostnames only")
+            if self.command != "GET" and self.headers.get("Origin") not in (None, f"http://{host}"):
+                raise APIError(403, "Cross-origin changes are blocked")
+            request = urlsplit(self.path)
+            path = request.path
+            if self.command == "GET" and path in STATIC:
+                filename, media = STATIC[path]
+                self._send(200, files("research_swarm").joinpath("web", filename).read_bytes(), media)
+                return
+            with closing(Store(dashboard.root)) as store:
+                if self.command == "GET" and path == "/api/runs":
+                    self._json(200, {"runs": [dashboard.summary(store, record) for record in store.run_summaries()]})
+                elif self.command == "POST" and path == "/api/runs":
+                    self._json(202, dashboard.submit(store, self._body()))
+                elif self.command == "GET" and path == "/api/pool":
+                    self._json(200, dashboard.model_pool(store))
+                elif self.command == "PUT" and path == "/api/pool/workers":
+                    self._json(200, dashboard.save_workers(store, self._body()))
+                elif self.command == "POST" and path == "/api/pool/catalog":
+                    object_fields(self._body(), set(), set(), "catalog request")
+                    self._json(200, dashboard.catalog(store))
+                else:
+                    self._run_endpoint(dashboard, store, request)
+
+        def _run_endpoint(self, service: Dashboard, store: Store, request) -> None:
+            match = re.fullmatch(r"/api/runs/([0-9a-f]{16})(?:/(artifact|resume|replay))?", request.path)
+            if not match:
+                raise APIError(404, "Page or API endpoint not found")
+            run, action = match.groups()
+            try:
+                record = store.run(run)
+            except SwarmError as exc:
+                raise APIError(404, "Run not found") from exc
+            query = parse_qs(request.query)
+            if self.command == "GET" and action is None:
+                after = int(query.get("after", ["0"])[0])
+                require(0 <= after <= 2**63 - 1, "Invalid event cursor")
+                self._json(200, service.detail(store, record, after))
+            elif self.command == "GET" and action == "artifact":
+                artifact = service.artifact(store, record, query.get("name", [""])[0])
+                if query.get("download") == ["1"]:
+                    self._send(200, artifact["content"].encode(), "application/octet-stream",
+                               filename=PurePosixPath(artifact["name"]).name)
+                else:
+                    self._json(200, artifact)
+            elif self.command == "POST" and action in ("replay", "resume"):
+                self._json(202, service.action(store, record, action, self._body()))
+            else:
+                raise APIError(405, "Method not allowed")
+
+        def _handle(self) -> None:
+            try:
+                self._dispatch()
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            except APIError as exc:
+                self._json(exc.status, {"error": str(exc)})
+            except (SwarmError, ValueError) as exc:
+                self._json(400, {"error": str(exc)})
+            except Exception:
+                LOG.exception("Dashboard request failed")
+                self._json(500, {"error": "The local server could not complete the request"})
+
+        do_GET = do_POST = do_PUT = _handle
+
+    return ThreadingHTTPServer(("127.0.0.1", port), Handler)

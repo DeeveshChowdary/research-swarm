@@ -6,7 +6,7 @@ import math
 import platform
 from pathlib import Path
 
-from . import demo
+from . import demo, objectives
 from .model import SwarmError, digest, finite_number, require
 from .runtime import Docker, host_demo, unchanged, workspace
 
@@ -33,7 +33,9 @@ def verify(
 ) -> dict:
     if image is None:
         # Only the exact bundled code and commands may use host Python.
-        require(spec == demo.SPEC and outputs == demo.OUTPUTS, "Host execution is limited to the bundled demo")
+        bundled = spec == demo.SPEC and outputs == demo.OUTPUTS
+        text_demo = spec == objectives.spec(spec["objective"]) and outputs == objectives.mock_outputs(spec["objective"])
+        require(bundled or text_demo, "Host execution is limited to bundled demo checks and artifacts")
     input_files = {**spec["inputs"], **spec["verification_inputs"]}
     contents = {**input_files, **outputs}
     checks = []

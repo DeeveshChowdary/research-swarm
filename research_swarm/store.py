@@ -45,6 +45,10 @@ CREATE TABLE IF NOT EXISTS events (
 );
 CREATE INDEX IF NOT EXISTS attempt_history ON attempts(agent, updated);
 CREATE INDEX IF NOT EXISTS run_events ON events(run, seq);
+CREATE TABLE IF NOT EXISTS dashboard_settings (
+    name TEXT PRIMARY KEY,
+    body TEXT NOT NULL
+);
 """
 
 
@@ -54,9 +58,18 @@ class Store:
         self.root.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(self.root / "experiments.sqlite3", timeout=10)
         self.db.row_factory = sqlite3.Row
-        self.db.execute("PRAGMA journal_mode=WAL")
-        self.db.execute("PRAGMA foreign_keys=ON")
-        self.db.executescript(SCHEMA)
+        try:
+            self.db.execute("PRAGMA foreign_keys=ON")
+            if self.db.execute("PRAGMA user_version").fetchone()[0] == 0:
+                with (self.root / "schema.lock").open("a") as lock:
+                    fcntl.flock(lock, fcntl.LOCK_EX)
+                    if self.db.execute("PRAGMA user_version").fetchone()[0] == 0:
+                        if self.db.execute("PRAGMA journal_mode").fetchone()[0] != "wal":
+                            self.db.execute("PRAGMA journal_mode=WAL")
+                        self.db.executescript("BEGIN IMMEDIATE;\n" + SCHEMA + "\nPRAGMA user_version=1;\nCOMMIT;")
+        except BaseException:
+            self.db.close()
+            raise
 
     def close(self) -> None:
         self.db.close()
@@ -89,6 +102,30 @@ class Store:
     def history(self) -> list[dict]:
         rows = self.db.execute("SELECT id, created, status, error FROM runs ORDER BY created DESC, id")
         return [dict(row) for row in rows]
+
+    def run_summaries(self) -> list[dict]:
+        rows = self.db.execute(
+            "SELECT id, created, status, error, spec, config FROM runs ORDER BY created DESC, id"
+        )
+        return [{**row, "spec": json.loads(row["spec"]), "config": json.loads(row["config"])} for row in rows]
+
+    def is_active(self, run: str) -> bool:
+        try:
+            with (self.root / run / "run.lock").open("r") as lock:
+                fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except FileNotFoundError:
+            return False
+        except BlockingIOError:
+            return True
+        return False
+
+    def setting(self, name: str):
+        row = self.db.execute("SELECT body FROM dashboard_settings WHERE name = ?", (name,)).fetchone()
+        return json.loads(row["body"]) if row else None
+
+    def save_setting(self, name: str, body) -> None:
+        with self.db:
+            self.db.execute("INSERT OR REPLACE INTO dashboard_settings VALUES (?, ?)", (name, canonical(body)))
 
     def set_status(self, run: str, status: str, error: str | None = None) -> None:
         with self.db:
@@ -163,9 +200,11 @@ class Store:
             (run, time.time(), name, canonical(body)),
         )
 
-    def events(self, run: str):
+    def events(self, run: str, *, after: int = 0, limit: int = -1):
         self.run(run)
-        rows = self.db.execute("SELECT * FROM events WHERE run = ? ORDER BY seq", (run,))
+        rows = self.db.execute(
+            "SELECT * FROM events WHERE run = ? AND seq > ? ORDER BY seq LIMIT ?", (run, after, limit),
+        )
         for row in rows:
             yield {"seq": row["seq"], "run": row["run"], "time": row["time"], "event": row["event"],
                    **json.loads(row["body"])}

@@ -17,18 +17,18 @@
   "workers": [
     {
       "id": "free-python",
-      "capabilities": ["python", "test"],
+      "capabilities": ["python", "test", "research"],
       "route": "swarm-python-free",
       "priority": 10
     },
     {
       "id": "free-math",
-      "capabilities": ["math", "python"],
+      "capabilities": ["math", "python", "evaluation"],
       "route": "swarm-math-free"
     },
     {
       "id": "free-bench",
-      "capabilities": ["benchmark", "test"],
+      "capabilities": ["benchmark", "test", "writing"],
       "route": "swarm-bench-free"
     }
   ],

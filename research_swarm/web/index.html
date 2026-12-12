@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#161b30">
+  <title>Research Swarm</title>
+  <link rel="icon" href="/icon.png">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <aside class="sidebar">
+    <a href="#runs" class="brand">
+      <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+      <span>Research Swarm<small>Local workspace</small></span>
+    </a>
+    <nav class="side-nav" aria-label="Workspace navigation">
+      <span class="nav-label">Workspace</span>
+      <a href="#runs" id="runs-link"><span class="nav-icon icon-grid" aria-hidden="true"></span>Research runs</a>
+      <a href="#pool" id="pool-link"><span class="nav-icon icon-layers" aria-hidden="true"></span>Model pool</a>
+    </nav>
+    <footer class="side-footer">
+      <a href="https://github.com/DeeveshChowdary/research-swarm#web-dashboard">Setup guide <span aria-hidden="true">↗</span></a>
+    </footer>
+  </aside>
+  <div class="application">
+    <header class="topbar">
+      <div class="breadcrumbs"><span>Workspace</span><span aria-hidden="true">/</span><strong id="breadcrumb">Research runs</strong></div>
+      <span class="connection" id="connection"><i></i> Local server</span>
+    </header>
+    <main id="main" tabindex="-1">
+      <div class="notice error" id="page-error" hidden role="alert"></div>
+      <div id="runs-view">
+        <section class="page-heading">
+          <div><h1>Research runs</h1><p>Submit an objective, follow the swarm, and verify the results.</p></div>
+          <a href="#pool" class="button button-neutral hero-link"><span aria-hidden="true">◈</span> Model pool</a>
+        </section>
+        <form class="panel composer" id="objective-form">
+          <div class="composer-main">
+            <div class="section-heading"><h2>New research run</h2><button type="button" id="fill-example" class="text-button">Use example objective</button></div>
+            <label for="objective" class="sr-only">Research objective</label>
+            <textarea id="objective" name="objective" required maxlength="3000" rows="3" placeholder="What would you like the swarm to research?"></textarea>
+            <div class="form-error" id="form-error" role="alert" hidden></div>
+          </div>
+          <div class="composer-settings">
+            <div class="section-heading"><h3>Execution mode</h3></div>
+            <fieldset class="segmented">
+              <legend class="sr-only">Execution mode</legend>
+              <label><input type="radio" name="mode" value="demo" checked><span>Demo</span></label>
+              <label><input type="radio" name="mode" value="live" id="live-option" disabled><span>Live</span></label>
+            </fieldset>
+            <p class="mode-note" id="mode-note">Mock agents build a worksheet for your objective. No credentials needed.</p>
+            <label class="approval" id="cost-label" hidden><input type="checkbox" id="approve-cost"> I approve potential supervisor charges for this run.</label>
+            <button class="button button-primary" type="submit" id="start-run"><span aria-hidden="true">▷</span> Start demo run</button>
+          </div>
+        </form>
+        <div id="metrics" class="metrics" aria-label="Run summary"></div>
+        <div class="workspace-grid">
+          <section class="panel history">
+            <div class="section-heading panel-heading"><h2>Run history</h2><span class="count" id="run-count">0</span></div>
+            <div class="filters" role="group" aria-label="Filter runs" id="history-filters">
+              <button type="button" data-filter="all" aria-pressed="true">All</button>
+              <button type="button" data-filter="active" aria-pressed="false">Active</button>
+              <button type="button" data-filter="finished" aria-pressed="false">Finished</button>
+            </div>
+            <div id="run-list" class="run-list"><p class="empty">Loading run history…</p></div>
+          </section>
+          <section class="panel run-detail" id="run-detail" aria-label="Selected research run">
+            <div id="detail-head"></div>
+            <div id="detail-tabs"></div>
+            <div id="detail-body"><p class="empty">Select or start a run to view its swarm.</p></div>
+          </section>
+        </div>
+      </div>
+      <div id="pool-view" hidden>
+        <section class="page-heading">
+          <div><h1>Model pool</h1><p>Manage worker routes and check which supervisor connections are ready.</p></div>
+          <a href="#runs" class="button button-neutral">← Research runs</a>
+        </section>
+        <div id="pool-content"><p class="empty">Loading model pool…</p></div>
+      </div>
+      <p id="announcement" class="sr-only" role="status" aria-live="polite"></p>
+    </main>
+  </div>
+</body>
+</html>

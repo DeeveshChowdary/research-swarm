@@ -2,7 +2,23 @@
 
 Run a task through two independent supervisors, delegate its outputs to workers, and publish the result after deterministic verification. The bundled demo needs Python 3.11 or later on macOS or Linux. It makes no network requests and requires no packages or credentials.
 
-## Run the demo
+## Web dashboard
+
+```sh
+python3 -m research_swarm serve
+```
+
+Open [the local dashboard](http://127.0.0.1:8765). Enter a research objective and select **Start demo run**. The swarm graph updates as tasks become ready and workers are assigned. Open a task to inspect attempts, including the simulated quota failure and retry. The **Artifacts**, **Logs**, and **Verification** tabs show published files, run events, and check results. Select **Replay checks** to rerun verification against the published hashes.
+
+Demo mode uses mock supervisors and workers to generate a deterministic research worksheet for the submitted objective. It needs no credentials and performs no model calls. The dashboard also shows runs created by the existing CLI when both use the same state directory.
+
+For live runs, set up the providers below and start the dashboard with `python3 -m research_swarm serve --config examples/providers.json --allow-paid`. Native Claude Code and Codex may bill their accounts. Select **Live** and approve potential charges for each submission or resume. The server keeps credentials in the provider environment. The **Model pool** page edits worker routes, capabilities, priorities, and enablement for future runs. It can refresh the read-only OmniRoute catalog using the configured gateway key. If the worker gateway hostname is only resolvable inside Docker, pass `--catalog-url http://127.0.0.1:20128/v1` with the corresponding host-accessible gateway URL.
+
+Text objectives create three Markdown deliverables with checks for structure, objective preservation, and cross-references. Semantic review is handled by the supervisors. For project-specific code, math, or benchmark checks, use a custom task manifest through the CLI and follow its run in the dashboard.
+
+The server listens only on the loopback address. Use `serve --port PORT` to choose a different port. The JSON API serves run history at `/api/runs`, per-run status and incremental events at `/api/runs/{id}?after=SEQ`, and pool management at `/api/pool`. Submission, replay, and resume run in the background through the same Python orchestrator.
+
+## Run the CLI demo
 
 ```sh
 python3 -m research_swarm demo > /tmp/swarm-demo.json
@@ -60,4 +76,12 @@ To test the real OpenHarness tool loop against a local mock gateway, install the
 ```sh
 .venv/bin/pip install 'https://github.com/HKUDS/OpenHarness/archive/6007fcc371541e3d37fc617965378b532e194698.tar.gz'
 .venv/bin/python -m unittest discover -s tests -p test_openharness.py -v
+```
+
+To run the browser checks, install Playwright and Chromium in your test environment. Alternatively, set `SWARM_BROWSER_BINARY` to a Chromium-compatible browser executable.
+
+```sh
+.venv/bin/pip install playwright
+.venv/bin/python -m playwright install chromium
+SWARM_BROWSER_TESTS=1 .venv/bin/python -m unittest discover -s tests -p test_dashboard_browser.py -v
 ```

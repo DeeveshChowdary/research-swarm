@@ -34,10 +34,31 @@ def main(argv: list[str] | None = None) -> int:
     for command in (resume, status, logs, replay):
         command.add_argument("run_id")
     commands.add_parser("history", help="List experiments as JSON")
+    serve = commands.add_parser("serve", help="Start the local web dashboard")
+    serve.add_argument("--port", type=int, default=8765)
+    serve.add_argument("--config", type=Path, help="Optional live provider configuration")
+    serve.add_argument("--catalog-url", help="Optional host-accessible OmniRoute /v1 URL for catalog discovery")
+    serve.add_argument("--allow-paid", action="store_true", help="Allow individually approved native supervisor runs")
 
     args = parser.parse_args(argv)
     store = None
     try:
+        if args.command == "serve":
+            from .dashboard import Dashboard, make_server
+
+            dashboard = Dashboard(
+                args.state_dir, _read(args.config) if args.config else None,
+                allow_paid=args.allow_paid, catalog_url=args.catalog_url,
+            )
+            try:
+                with make_server(dashboard, args.port) as server:
+                    print(f"Research Swarm dashboard at http://127.0.0.1:{server.server_port}", flush=True)
+                    server.serve_forever()
+            except KeyboardInterrupt:
+                return 0
+            finally:
+                dashboard.close()
+            return 0
         store = Store(args.state_dir)
         swarm = Orchestrator(store)
         if args.command in ("demo", "run"):

@@ -3,7 +3,7 @@
 import re
 from urllib.parse import urlsplit
 
-from . import demo
+from . import demo, objectives
 from .model import SUPERVISORS, bounded_int, identifier, object_fields, require, string, strings
 
 
@@ -64,7 +64,8 @@ def load_config(raw: dict, *, fixture: bool, allow_paid: bool) -> dict:
         if "route" in worker:
             string(worker["route"], "worker route")
         else:
-            require(fixture and name in {item["id"] for item in demo.WORKERS}, f"Worker {name} needs a free route")
+            mock_ids = {item["id"] for item in (*demo.WORKERS, *objectives.WORKERS)}
+            require(fixture and name in mock_ids, f"Worker {name} needs a free route")
         if worker.get("enabled", True):
             enabled.append(worker)
     require(bool(enabled), "Enable at least one worker")

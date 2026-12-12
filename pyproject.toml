@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "research-swarm"
-version = "0.1.0"
+version = "0.2.0"
 description = "Persistent multi-model orchestration for reproducible tasks"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -15,3 +15,6 @@ research-swarm = "research_swarm.cli:main"
 
 [tool.setuptools.packages.find]
 include = ["research_swarm*"]
+
+[tool.setuptools.package-data]
+research_swarm = ["web/*.html", "web/*.css", "web/*.js", "web/*.png"]

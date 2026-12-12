@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 from typing import Callable
 
-from . import demo
+from . import demo, objectives
 from .config import capabilities
 from .model import SwarmError, Unavailable, canonical, files, require
 from .runtime import Docker, capture_files, unchanged, workspace, write_files
@@ -53,6 +53,8 @@ class Agents:
 
     def plan(self, label: str, spec: dict) -> dict:
         if label not in self.config["supervisors"]:
+            if objectives.matches(spec):
+                return objectives.plan(label)
             return demo.propose(label)
         return self._response(
             label, "plan",
@@ -66,6 +68,8 @@ class Agents:
 
     def review(self, label: str, stage: str, spec: dict, value: dict) -> dict:
         if label not in self.config["supervisors"]:
+            if objectives.matches(spec):
+                return objectives.review(stage, value)
             return demo.review(label, stage, value)
         return self._response(
             label, f"review-{stage}",
@@ -100,6 +104,8 @@ class Agents:
                 )
                 require(isinstance(reply, dict) and reply.keys() == {"files"}, "Expected a files object")
                 generated = files(reply["files"])
+            elif objectives.matches(spec):
+                generated = objectives.implement(label, task, spec["objective"], inputs)
             else:
                 generated = demo.implement(label, task, inputs)
             require(set(generated) == set(task["outputs"]), "Implementation must return only the declared outputs")
