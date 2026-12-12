@@ -131,6 +131,11 @@
       record.rounds.map((round) => el("tr", {}, el("td", {class: "num"}, String(round.round)),
         el("td", {class: "mono"}, round.proposal.implementation_sha256.slice(0, 12)), el("td", {}, badge(round.report.status)),
         el("td", {class: "num"}, String(round.report.counterexamples.length))))) : null;
+    const candidates = record.candidates ? table(["Source run", "Puzzle", "Provider/model", "Attempt", "Verification"],
+      record.candidates.map((candidate) => el("tr", {},
+        el("td", {}, el("a", {href: "#run/" + candidate.source_run}, candidate.source_run)),
+        el("td", {}, candidate.problem), el("td", {}, candidate.provider + " / " + candidate.model),
+        el("td", {}, String(candidate.attempt)), el("td", {}, badge(candidate.scientific_status))))) : null;
     return el("section", {class: "panel vsection", "aria-label": "Selected verification run"}, head,
       el("p", {class: "vsub"}, EXECUTION[record.execution] || (record.group === "demo" ? "Mock agents" : "Offline checks"),
         record.run_id ? el("a", {href: "#run/" + record.run_id}, " · Open swarm run") : null),
@@ -138,6 +143,11 @@
         + "Status is derived from deterministic findings and tests; model opinions are recorded and never counted."),
       (decision.reasons || []).length ? el("ul", {class: "vlist"}, decision.reasons.map((r) => el("li", {}, r))) : null,
       el("h3", {class: "vh3"}, "Acceptance criteria"), criteria,
+      candidates ? el("h3", {class: "vh3"}, "Recorded candidates") : null,
+      candidates ? el("p", {class: "vsub"}, "The comparison counts candidates with verified scientific evidence.") : null,
+      candidates,
+      candidates ? el("a", {href: "/api/verification/runs/" + record.id + "/artifact"},
+        "Open verified solutions and artifact hashes") : null,
       rounds ? el("h3", {class: "vh3"}, "Revision rounds") : null, rounds,
       el("h3", {class: "vh3"}, "Findings"),
       list(findings.map((f) => el("li", {}, el("strong", {}, f.code), ` [${f.severity}, ${f.verifiability}] ${f.message}`)),
@@ -161,7 +171,8 @@
       el("h3", {class: "vh3"}, "Reproducibility"),
       list(reports.map((r) => el("li", {}, `${r.contract}: ${r.reproducibility.status || "not assessed"}`
         + (r.evidence_quality ? `; evidence ${r.evidence_quality.tier}` + (r.evidence_quality.missing.length ? `, missing ${r.evidence_quality.missing.join(", ")}` : "") : ""))), ""),
-      el("p", {class: "vsub"}, "Replay ", el("code", {}, record.run_id
+      el("p", {class: "vsub"}, "Replay ", el("code", {}, record.source_runs
+        ? `research-swarm algorithm-evidence ${record.source_runs.join(" ")}` : record.run_id
         ? `research-swarm replay ${record.run_id}` : `research-swarm verify replay ${record.id}`)));
   }
 

@@ -51,6 +51,8 @@ def main(argv: list[str] | None = None) -> int:
     keyless.add_argument("--workers", type=int, choices=remote_trial.LIMITS, default=10)
     algorithm = commands.add_parser("algorithm-trial", help="Run a verified coding trial with previously benchmarked anonymous APIs")
     algorithm.add_argument("--workers", type=int, choices=remote_trial.LIMITS, default=10)
+    recorded = commands.add_parser("algorithm-evidence", help="Reverify attributable solutions from settled coding trials")
+    recorded.add_argument("runs", nargs="+")
 
     from .verification.cli import add_parser as add_verify_parser, run as run_verify
 
@@ -79,7 +81,12 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         store = Store(args.state_dir)
         swarm = Orchestrator(store)
-        if args.command == "algorithm-trial":
+        if args.command == "algorithm-evidence":
+            from .algorithm_trial import verify_recorded
+
+            result = verify_recorded(store, args.runs)
+            print(canonical({key: result[key] for key in ("id", "source_runs", "candidates", "summary")}))
+        elif args.command == "algorithm-trial":
             from . import algorithm_trial, managed, provider_pool
             from .model import require
 

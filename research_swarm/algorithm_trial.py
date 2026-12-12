@@ -1,9 +1,10 @@
 """A reproducible trial of independently generated algorithms and adversarial tests."""
 
+import hashlib
 import json
 import time
 
-from .model import SwarmError, canonical, object_fields, require
+from .model import SwarmError, canonical, digest, object_fields, require
 
 OBJECTIVE = "Compare independent implementations of bounded sequence algorithms."
 SLOTS = "algorithm-slots.json"
@@ -192,3 +193,68 @@ def benchmark(store, gateway, workers):
 
 def ready(probe):
     return bool(probe and all(probe["checks"].get(key) for key in ("coding", "reasoning", "structured_output")))
+
+
+def verify_recorded(store, runs):
+    """Re-evaluate attributable live candidates from settled runs, including failed experiments."""
+    from .verification.algorithm_check import assess
+    from .verification.store import ReportStore
+    from .verification.supervisor import AcceptancePolicy
+    from .verification.workflow import evaluate_reports
+
+    candidates, reports, artifacts = [], [], {}
+    for run in sorted(set(runs)):
+        record = store.run(run)
+        require(matches(record["spec"]) and record["status"] in ("failed", "succeeded"),
+                "Recorded evidence requires settled bounded algorithm trials")
+        plan = store.checkpoint(run, "plan")
+        if not plan:
+            continue
+        tasks = {task["id"]: task for task in plan["tasks"]}
+        events = list(store.events(run))
+        calls = {(event["task"], event["attempt"]): event for event in events
+                 if event["event"] == "gateway_call" and event.get("task") and event["status"] == "passed"
+                 and event.get("observed")}
+        for checkpoint, attempt in zip(events, events[1:]):
+            if checkpoint["event"] != "checkpoint_saved" or not checkpoint["name"].startswith("output:"):
+                continue
+            task_name = checkpoint["name"].split(":")[1]
+            if attempt["event"] != "attempt_passed" or attempt["task"] != task_name:
+                continue
+            call = calls.get((task_name, attempt["attempt"]))
+            gateway = record["config"]["gateways"].get(call["gateway"]) if call else None
+            if not gateway or gateway.get("simulation"):
+                continue
+            actual = call["observed"]
+            if actual["provider"] != call["provider"] or actual["model"] != call["model"]:
+                continue
+            task = tasks[task_name]
+            filename = task["outputs"][0]
+            value = store.checkpoint(run, checkpoint["name"])[filename]
+            name = f"{run}-{task_name}-{attempt['attempt']}"
+            report = assess(task["instruction"], name, value)
+            reports.append(report)
+            candidates.append({
+                "source_run": run, "task": task_name, "attempt": attempt["attempt"], "problem": task["instruction"],
+                "provider": actual["provider"], "model": actual["model"],
+                "artifact_sha256": hashlib.sha256(value.encode()).hexdigest(),
+                "scientific_status": report["status"], "artifact": name if report["status"] == "verified" else None,
+            })
+            if report["status"] == "verified":
+                artifacts[name] = json.loads(value)
+
+    accepted = [candidate for candidate in candidates if candidate["artifact"]]
+    require({candidate["problem"] for candidate in accepted} == PROBLEMS.keys()
+            and len({candidate["provider"] for candidate in accepted}) >= 2,
+            "Recorded candidates must include verified solutions to both puzzles from at least two providers")
+    report_id = "algorithm-evidence-" + digest(candidates)[:16]
+    evidence = evaluate_reports(report_id, [report for report in reports if report["status"] == "verified"],
+                                AcceptancePolicy(required_contracts=("code_correctness",)))
+    evidence.update(group="swarm", kind="recorded-algorithm-comparison", execution="live",
+                    task={"title": "Verified solutions from live algorithm attempts"}, reports=reports,
+                    source_runs=sorted(set(runs)), candidates=candidates)
+    require(evidence["decision"]["status"] == "verified", "Recorded candidates failed independent acceptance")
+    ReportStore(store.root / "verification").save_evaluation(evidence, {"artifact": {
+        "source_runs": evidence["source_runs"], "accepted_candidates": accepted, "solutions": artifacts,
+    }})
+    return evidence
