@@ -1,0 +1,161 @@
+# Correctness and scientific verification
+
+`research_swarm/verification` decides whether a piece of work is **verified**, **rejected** or **inconclusive** from recorded
+evidence. A model saying "looks good" is never evidence. Everything runs offline, with the Python standard library only, and in
+credential-free sandboxes.
+
+## Statuses and acceptance rules
+
+| Status | Meaning |
+| --- | --- |
+| `verified` | Every machine-checkable obligation passed and nothing is unresolved. The report states an assurance level. |
+| `rejected` | A deterministic check failed, usually with a counterexample that can be replayed. |
+| `inconclusive` | Something needed is missing, external or a matter of human judgment. Assurance is reset to `none`. |
+
+Assurance levels, weakest to strongest: `none`, `consistent`, `tested`, `recomputed`, `exhaustive`, `proved`. Each finding is
+classed `machine`, `external` or `human`, so facts that can be checked are kept apart from claims that need outside evidence or a
+person. Novelty claims need `proved` assurance, so they can never be verified.
+
+The supervisor (`supervisor.py`) applies seven numbered rules to the reports. Each decision records which rules fired, a SHA-256
+of the evidence and every model opinion.
+
+| Rule | Requirement |
+| --- | --- |
+| R1 | No deterministic validator rejected the work. Any rejected report gives `rejected`. |
+| R2 | Every required contract produced a report. |
+| R3 | Every report is itself `verified`. An inconclusive report is never rounded up. |
+| R4 | Evidence quality reaches `min_evidence_tier` for every report. |
+| R5 | Empirical and scientific contracts reach their minimum assurance (`recomputed`, or `tested` for re-executed experiments). A model approval can never stand in for it. |
+| R6 | Untrusted code ran with at least the required isolation. |
+| R7 | No unanswered model objection. An objection can only downgrade `verified` to `inconclusive`, never cause rejection. |
+
+Model opinions are stored with the decision and never counted. There is no voting.
+
+## Contracts
+
+| Contract | Module | Machine-verifiable | Left open |
+| --- | --- | --- | --- |
+| Code | `code_check.py`, `generators.py` | Examples, seeded properties with shrinking, metamorphic relations, exhaustive small scope, differential testing against a trusted oracle, two-run determinism under different hash seeds | An unverified reference is not an oracle, so it gives `inconclusive` |
+| Math | `math_check.py` | Exact `Fraction` rational-function identities, derivative and limit checks, side-condition obligations, a safe recursive-descent parser (no `eval`) | Steps the parser cannot read |
+| Statistics | `stats_check.py` | Recomputed Welch t, p-values (incomplete beta), a permutation cross-check (advisory), Bonferroni, TOST equivalence, power, pseudoreplication through cluster ids | Claims with no raw data |
+| Benchmark | `benchmark_check.py` | Exact, near-duplicate, group, temporal and fit-on-eval leakage, label purity, manifest hash, performance-claim checks, reproduction in two fresh sandboxes | Environments that cannot be re-run |
+| Claims | `claims.py` | Hash binding of evidence, assertion lookup, contradictions, cycles, dependency propagation (a claim resting on a rejected result is rejected) | Evidence that is external |
+| References | `references.py` | Offline corpus check of authors, title, year, venue and identifier | Anything outside the corpus is `inconclusive`, never "fabricated" |
+
+## Workflow
+
+`workflow.py` implements the loop the task asked for:
+
+1. A worker proposes an implementation (`ModelWorker`).
+2. An independent challenger proposes counterexamples (`ModelChallenger`). Challenger inputs are only candidates. The trusted side
+   computes the expected value, and the sandbox returns raw values only.
+3. The deterministic validators run in the sandbox.
+4. A failure goes back to the worker with the counterexample. The revision is retested from scratch.
+5. The supervisor decides from the recorded evidence.
+
+The demo (`research-swarm verify demo`) uses two competing longest-strictly-increasing-subsequence implementations (an O(n log n)
+patience-sorting version and an O(n^2) dynamic program). The patience version uses `bisect_right` instead of `bisect_left`, which
+passes every published example but breaks on duplicates. The challenger's inputs and the generated cases find it and shrink it to a
+minimal counterexample. In the first scenario the worker revises, the revision is retested and the supervisor verifies it. In the
+second the same bug gets no revision budget and is rejected even though a scripted reviewer model approved it. Reports,
+tests and counterexamples are saved as JSON under `<state>/verification/runs/<id>/`, and `replay` re-runs the stored
+counterexamples.
+
+## Sandbox
+
+`sandbox.py` has two backends:
+
+* `restricted`: a host subprocess with an empty environment, `rlimit`s, a temporary working directory and an audit-hook guard
+  (`_guard.py`) that blocks network, subprocess and filesystem escapes. This is hardening, **not a security boundary**.
+* `container`: runs the same case runner under Docker with no network. It is implemented but **untested** here, because no
+  container runtime was available.
+
+## CLI
+
+```
+research-swarm verify demo
+research-swarm verify suite [--splits dev,heldout]
+research-swarm verify mutation
+research-swarm verify artifact FILE.json
+research-swarm verify replay RUN_ID
+research-swarm verify list
+```
+
+Output goes under `--state-dir` (default `.research-swarm`), in `verification/`, `suite.json` and `mutation.json`.
+
+## Dashboard
+
+The dashboard has a **Verification** page, backed by read-only routes in `verification/api.py`:
+`/api/verification`, `/api/verification/runs/<id>` and its `/artifact` and `/replay` parts. It shows status per task, tests
+passed and failed, counterexamples, evidence quality (assurance), reproducibility, unresolved claims, supervisor disagreements,
+and the last suite result. The page builds the DOM with text nodes only.
+
+## Integration with the model gateway
+
+The verification code does not import the model gateway. The seam is the `ModelClient` protocol in `workflow.py`:
+
+```python
+class ModelClient(Protocol):
+    identity: dict                       # {"provider": ..., "model": ...}
+    def complete(self, system: str, prompt: str) -> str: ...
+```
+
+* `GatewayClient(gateway, worker, audit)` adapts `research_swarm.gateways.Gateway.chat(worker, body, audit)` without changing it.
+  Strict pinning, free-only enforcement and provenance auditing stay in the gateway.
+* `ModelWorker` and `ModelChallenger` take a `ModelClient`. The workflow records a `workflow.independence_violation` finding when worker and challenger are not independent (policy level `model` by default).
+* `ScriptedClient` is the deterministic stand-in used by the tests and the demo.
+* `evaluate_reports(subject, reports, policy, opinions)` takes `ModelOpinion`s from any reviewer model. They are stored and shown,
+  and can only downgrade.
+
+To use real models, build one `GatewayClient` per role from Codex's worker records and pass them to `VerificationWorkflow`.
+
+## Results
+
+Reproduce: `research-swarm --state-dir out verify suite` and `research-swarm --state-dir out verify mutation`. Saved copies are in
+`docs/verification-results/`.
+
+### Adversarial suite
+
+12 code problems (6 dev, 6 held-out) with correct and buggy implementations, and 113 scientific artifacts (61 dev, 52 held-out).
+In total there are 104 flawed and 45 valid units.
+
+| System | Detection (code, rejected) | False alarms |
+| --- | --- | --- |
+| full pipeline | 100% (12/12) | 0% |
+| adversarial-only | 100% | 0% |
+| random-only | 91.7% (dev 83.3%, held-out 100%) | 0% |
+| examples-only | 0% (every bug passes the published examples) | 0% |
+| model-approval baseline | 0% (104 false-verified) | 0% |
+
+The full pipeline detects 104/104 flawed units, with 0 false-verified, 0 false alarms and 0 status mismatches. The required
+finding codes were present in every flawed science case.
+
+### Mutation analysis
+
+MUTATION_PLACEHOLDER
+
+## Failures found and fixed while building this
+
+* **Detector gap in claims.** A claim citing a rejected verification result was only marked unsupported. It now gets the blocking
+  finding `claim.unsupported_dependency` and is rejected.
+* **My own case errors.** Several dev cases were wrong (data for the tiny-sample case, a p-value, `allowed_features`, an expected
+  code). They were fixed in the cases, not in the detectors.
+* **The held-out split was not untouched.** After the first held-out run, three held-out cases had errors of mine (manifest schema,
+  first-author string, a novelty case that was expected to verify). I corrected the cases and reran. The 100% held-out figure is
+  therefore a post-correction result, and these corrections should be read as dev-style tuning.
+* **The suite is hand-built by the author of the detectors.** A perfect score here shows the detectors catch what I thought of.
+  The mutation analysis was added because of this concern.
+* **Permutation test cross-check.** It is advisory (stored as a metric), not blocking, because a Monte Carlo estimate should not
+  override the analytic p-value.
+* **Supervisor detail strings** ran together in rule R1. Fixed.
+
+## Limitations
+
+* The restricted sandbox is not a security boundary, and the Docker backend is untested. Do not run hostile code on a machine you
+  care about.
+* The reference check uses an offline corpus. It cannot say a reference is fabricated, only that it is not in the corpus.
+* Novelty and prior-art claims are never verified. They stay `inconclusive` with an external or human obligation.
+* The statistics contract recomputes from supplied data. It cannot know whether the data were collected honestly.
+* Mutation operators are a small fixed set. Survivors are excluded from the denominator, which can flatter the strategies if a
+  survivor is a real but rare defect.
+* The workflow was exercised with scripted models. No live model was used.

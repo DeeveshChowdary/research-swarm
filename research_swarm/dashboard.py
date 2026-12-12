@@ -29,6 +29,7 @@ STATIC = {
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
     "/icon.png": ("icon.png", "image/png"),
+    "/verification.js": ("verification.js", "text/javascript; charset=utf-8"),
 }
 
 
@@ -345,6 +346,13 @@ def make_server(dashboard: Dashboard, port: int) -> ThreadingHTTPServer:
             if self.command == "GET" and path in STATIC:
                 filename, media = STATIC[path]
                 self._send(200, files("research_swarm").joinpath("web", filename).read_bytes(), media)
+                return
+            if self.command == "GET" and path.startswith("/api/verification"):
+                from .verification.api import handle as verification_view
+                try:
+                    self._json(200, verification_view(dashboard.root, path))
+                except (LookupError, SwarmError) as exc:
+                    raise APIError(404, str(exc)) from exc
                 return
             with closing(Store(dashboard.root)) as store:
                 if self.command == "GET" and path == "/api/runs":

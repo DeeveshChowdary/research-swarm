@@ -18,6 +18,10 @@ Text objectives create three Markdown deliverables with checks for structure, ob
 
 The server listens only on the loopback address. Use `serve --port PORT` to choose a different port. The JSON API serves run history at `/api/runs`, per-run status and incremental events at `/api/runs/{id}?after=SEQ`, and pool management at `/api/pool`. Submission, replay, and resume run in the background through the same Python orchestrator.
 
+## Correctness and scientific verification
+
+`python3 -m research_swarm verify demo` runs a worker, an independent challenger, deterministic validators and an evidence-based supervisor on two competing algorithm implementations, one with a subtle injected bug. `verify suite` runs the adversarial benchmark and `verify mutation` the mutation analysis. Results appear on the dashboard's **Verification** page. A model's approval never makes work verified. See [docs/verification.md](docs/verification.md).
+
 ## Run the CLI demo
 
 ```sh

@@ -320,3 +320,21 @@ pre {
 
 .graph-lines { width: 100%; height: 100%; }
 .run-header .run-id { margin-top: 0; }
+
+/* Verification page */
+.badge.vstatus.verified { background: var(--green-bg); color: var(--green); }
+.badge.vstatus.rejected { background: var(--red-bg); color: var(--red); }
+.badge.vstatus.inconclusive { background: var(--yellow-bg); color: var(--yellow); }
+.vmetrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin: 0 0 16px; }
+.vmetrics .metric strong { font-size: 21px; }
+.vsection { padding: 16px; margin-bottom: 16px; }
+.vsub { color: var(--quiet); font-size: 12px; line-height: 1.5; margin: 6px 0; overflow-wrap: anywhere; }
+.vh3 { font-size: 13px; font-weight: 710; margin: 16px 0 6px; }
+.vfilters { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+.vtable-wrap { overflow-x: auto; }
+.vtable { width: 100%; border-collapse: collapse; font-size: 12px; }
+.vtable th, .vtable td { padding: 8px 10px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+.vtable th { color: var(--quiet); font-weight: 650; white-space: nowrap; }
+.vtable td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.vtable tr[aria-current="true"] { background: var(--accent-light); }
+.vlist { margin: 6px 0; padding-left: 18px; line-height: 1.55; font-size: 12px; overflow-wrap: anywhere; }

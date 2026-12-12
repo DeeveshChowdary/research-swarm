@@ -40,9 +40,14 @@ def main(argv: list[str] | None = None) -> int:
     serve.add_argument("--catalog-url", help="Optional host-accessible OmniRoute /v1 URL for catalog discovery")
     serve.add_argument("--allow-paid", action="store_true", help="Allow individually approved native supervisor runs")
 
+    from .verification.cli import add_parser as add_verify_parser, run as run_verify
+
+    add_verify_parser(commands)
     args = parser.parse_args(argv)
     store = None
     try:
+        if args.command == "verify":
+            return run_verify(args, args.state_dir)
         if args.command == "serve":
             from .dashboard import Dashboard, make_server
 
