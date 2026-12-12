@@ -143,6 +143,7 @@ def capacity(store, ready):
 def measured_view(store, settings, extra=()):
     measured = store.benchmarks()
     providers, ready, models = {}, [], {}
+    coding_ready, coding_verified = [], set()
     for worker in extra:
         if store.available_model_slots(worker):
             ready.append(worker)
@@ -153,6 +154,14 @@ def measured_view(store, settings, extra=()):
         claimed = item.get("models", [])
         routes = []
         for worker in item.get("workers", []):
+            coding_probe = algorithm_trial.measured(store, worker, config, records=measured)
+            coding_status = "unverified" if not coding_probe else "benchmark-failed"
+            if algorithm_trial.ready(coding_probe):
+                coding_verified.add(canonical_model(worker["model"]))
+                coding_status = "quota-or-slot-limited"
+                if store.available_model_slots(worker):
+                    coding_ready.append(worker)
+                    coding_status = "ready"
             probe = measured.get(scope(worker, config))
             fresh = probe and time.time() - probe["tested"] < PROBE_TTL
             status = "benchmarking" if not fresh else "benchmark-failed"
@@ -164,7 +173,7 @@ def measured_view(store, settings, extra=()):
                     ready.append(worker)
             row = {"model": worker["model"], "route": worker["route"], "provider": name, "gateway": name, "status": status,
                    "benchmark": probe, "quota": store.model_quota(worker), "capabilities": caps,
-                   "algorithm_benchmark": algorithm_trial.measured(store, worker, config, records=measured)}
+                   "algorithm_benchmark": coding_probe, "algorithm_status": coding_status}
             routes.append(row)
             if status in ("ready", "quota-or-slot-limited"):
                 models.setdefault(canonical_model(worker["model"]), []).append(row)
@@ -172,4 +181,5 @@ def measured_view(store, settings, extra=()):
                            "error": item.get("error"), "diagnostic": item.get("diagnostic"), "models": claimed, "routes": routes,
                            "ready": sum(row["status"] == "ready" for row in routes)}
     return {"providers": providers, "models": models,
-            "capacity": {**capacity(store, ready), "verified_models": len(models)}}
+            "capacity": {**capacity(store, ready), "verified_models": len(models)},
+            "algorithm_capacity": {**capacity(store, coding_ready), "verified_models": len(coding_verified)}}

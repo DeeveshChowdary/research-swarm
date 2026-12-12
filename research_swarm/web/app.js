@@ -540,6 +540,7 @@ function onboardingSection() {
   const data = store.onboarding;
   if (!data) return null;
   const {capacity, providers: observed} = data.managed;
+  const codingCapacity = data.managed.algorithm_capacity;
   const liveTrial = data.trial;
   const codingTrial = data.algorithm_experiment || {};
   const readyPublic = Object.values(observed).flatMap((provider) =>
@@ -585,6 +586,8 @@ function onboardingSection() {
             route.capabilities.length ? node("span", {class: "subtle"}, route.capabilities.join(", ")) : null),
           route.benchmark ? Object.values(route.benchmark.errors).map((error) => node("p", {}, error)) : null,
           route.algorithm_benchmark ? node("div", {class: "row"},
+            badge(route.algorithm_status || "unverified",
+              "Coding route · " + (route.algorithm_status || "unverified").replaceAll("-", " ")),
             Object.entries(route.algorithm_benchmark.checks).map(([name, passed]) =>
               badge(passed ? "passed" : "failed", name.replaceAll("_", " ") + (passed ? " passed" : " unverified")))) : null,
           route.algorithm_benchmark ? Object.values(route.algorithm_benchmark.errors).map((error) => node("p", {}, error)) : null))) : null,
@@ -611,6 +614,8 @@ function onboardingSection() {
     data.algorithm_experiment ? node("div", {class: "row"},
       button("Benchmark coding and tools", "algorithm-benchmark", "neutral", {disabled: codingTrial.state === "benchmarking"}),
       button("Run algorithm experiment", "algorithm-trial", "primary", {disabled: codingTrial.state === "benchmarking"})) : null,
+    codingCapacity ? node("p", {class: "subtle"}, codingCapacity.distinct_models + " coding models available · " +
+      codingCapacity.available_worker_slots + " coding worker slots now") : null,
     codingTrial.state === "benchmarking" ? notice("Checking reachable coding and tool routes…") : null,
     codingTrial.state === "queued" ? node("a", {href: "#run/" + codingTrial.id}, "Open algorithm experiment") : null,
     codingTrial.error ? notice(codingTrial.error, "error") : null,
