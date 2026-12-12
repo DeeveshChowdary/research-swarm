@@ -1,0 +1,68 @@
+"""Use native CLI authentication without copying tokens into worker workspaces."""
+
+import json
+import os
+from pathlib import Path
+
+from .model import SwarmError, require
+from .runtime import Docker, _process
+
+KEY_NAMES = {"claude": "ANTHROPIC_API_KEY", "codex": "CODEX_API_KEY"}
+SESSION_ENV = ("PATH", "HOME", "USER", "LOGNAME", "TMPDIR", "LANG", "LC_ALL", "CODEX_HOME")
+
+
+def session_env() -> dict[str, str]:
+    # In particular, inherited API credentials and alternate provider endpoints are excluded.
+    return {name: os.environ[name] for name in SESSION_ENV if name in os.environ}
+
+
+def auth_status(label: str, config: dict, cwd: Path | None = None) -> dict:
+    auth = config.get("auth", "api_key")
+    if auth == "api_key":
+        return {"auth": auth, "authenticated": None, "credential_configured": bool(os.environ.get(config["key_env"]))}
+    command = ["claude", "auth", "status", "--json"] if label == "claude" else ["codex", "login", "status"]
+    available = False
+    try:
+        result = _process(command, cwd or Path.cwd(), session_env(), 15, capture_stderr=True)
+        if result.code == 0:
+            if label == "claude":
+                data = json.loads(result.stdout)
+                available = (data.get("loggedIn") is True and data.get("authMethod") == "claude.ai"
+                             and data.get("apiProvider", "firstParty") == "firstParty")
+            else:
+                available = "Logged in using ChatGPT" in result.stdout + result.stderr
+    except (SwarmError, ValueError, TypeError, AttributeError):
+        pass
+    return {"auth": auth, "authenticated": available, "credential_configured": available}
+
+
+def require_auth(label: str, config: dict, cwd: Path) -> None:
+    result = auth_status(label, config, cwd)
+    if result["auth"] == "session":
+        require(result["authenticated"], f"{label} CLI requires an existing first-party subscription login")
+    else:
+        require(result["credential_configured"], f"Set the credential environment variable {config['key_env']}")
+
+
+def command_for(label: str, model: str) -> list[str]:
+    if label == "claude":
+        return [
+            "claude", "-p", "--output-format", "text", "--tools", "", "--strict-mcp-config",
+            "--setting-sources", "", "--settings", '{"disableAllHooks":true}', "--disable-slash-commands",
+            "--permission-mode", "plan", "--max-turns", "1", "--no-session-persistence", "--model", model,
+        ]
+    return [
+        "codex", "--ask-for-approval", "never", "exec", "--skip-git-repo-check", "--ephemeral",
+        "--ignore-user-config", "--sandbox", "read-only", "--disable", "shell_tool", "--disable", "unified_exec",
+        "--disable", "plugins", "-c", "mcp_servers={}", "-c", 'web_search="disabled"', "--model", model, "-",
+    ]
+
+
+def generate(label: str, config: dict, docker: Docker, cwd: Path, network: str, prompt: str):
+    command = command_for(label, config["model"])
+    if config.get("auth", "api_key") == "session":
+        return _process(command, cwd, session_env(), 180, stdin=prompt)
+    token = os.environ.get(config["key_env"])
+    require(bool(token), f"Set the credential environment variable {config['key_env']}")
+    return docker.run(config["image"], command, cwd, 180, stdin=prompt, network=network,
+                      env={KEY_NAMES[label]: token})

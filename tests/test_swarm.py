@@ -133,15 +133,17 @@ class SwarmTests(unittest.TestCase):
              "depends_on": ["greeting"], "outputs": ["test_greeting.py"]},
         ]}
         config = {
-            "workers": [{"id": "free-python", "capabilities": ["python"], "route": "swarm-python-free"}],
+            "workers": [{"id": "free-python", "capabilities": ["python"], "route": "groq/python-free",
+                         "gateway": "omni", "provider": "groq", "model": "python-free", "cost": "free"}],
             "supervisors": {
                 "claude": {"image": "claude-image", "model": "model-one", "key_env": "CLAUDE_TEST"},
                 "codex": {"image": "codex-image", "model": "model-two", "key_env": "CODEX_TEST"},
             },
-            "omniroute": {
+            "gateways": {"omni": {
+                "kind": "omniroute", "strict_pinning": True,
                 "base_url": "http://omniroute:20128/v1", "key_env": "ROUTER_TEST", "free_only": True,
-                "free_routes": ["swarm-python-free"], "network": "gateway-network", "image": "worker-image",
-            },
+                "network": "gateway-network", "image": "worker-image",
+            }},
             "verifier_image": "verifier-image",
         }
 
@@ -153,19 +155,31 @@ class SwarmTests(unittest.TestCase):
             self.assertNotIn("private check data", kwargs["stdin"])
             if image == "worker-image":
                 request = json.loads(kwargs["stdin"])
-                self.assertEqual(request["route"], "swarm-python-free")
+                self.assertEqual(request["route"], "groq/python-free")
                 self.assertEqual(kwargs["env"], {
                     "SWARM_GATEWAY_TOKEN": "router", "SWARM_GATEWAY_URL": "http://omniroute:20128/v1",
                 })
                 (cwd / "greeting.py").write_text("greeting = 'hello'\n")
-                return ProcessResult(0, '{"tool":"write_file","passed":true}\n')
+                call = {"gateway": "omni", "provider": "groq", "model": "python-free",
+                        "route": "groq/python-free", "observed": {"provider": "groq", "model": "python-free"},
+                        "status": "passed", "quota": {}}
+                return ProcessResult(0, json.dumps({"gateway_call": call}) + '\n{"tool":"write_file","passed":true}\n')
+            payload = json.loads(kwargs["stdin"].split("Input data:\n", 1)[1])
             if kwargs["stdin"].startswith("Plan and delegate"):
-                return ProcessResult(0, json.dumps(plan))
+                modified = copy.deepcopy(plan)
+                if payload["revision"]:
+                    modified["tasks"][1]["instruction"] = "Explain with evidence"
+                return ProcessResult(0, json.dumps(modified))
             if kwargs["stdin"].startswith("Independently review"):
+                if image == "codex-image" and "plan" in payload and payload["plan"]["tasks"][1]["instruction"] == "Explain":
+                    return ProcessResult(0, '{"approve":false,"reason":"Add evidence to the note"}')
+                if image == "codex-image" and "result" in payload and not payload["result"]["previous_revisions"]:
+                    return ProcessResult(0, '{"approve":false,"reason":"Explain verification","revisions":{"note":"Cite the smoke check."}}')
                 return ProcessResult(0, '{"approve":true,"reason":"Approved in fixture"}')
             if image == "claude-image":
                 self.assertEqual(kwargs["env"], {"ANTHROPIC_API_KEY": "claude"})
-                return ProcessResult(0, '{"files":{"note.txt":"A greeting."}}')
+                text = "A verified greeting." if payload["assignment"].get("revision") else "A greeting."
+                return ProcessResult(0, json.dumps({"files": {"note.txt": text}}))
             self.assertEqual(kwargs["env"], {"CODEX_API_KEY": "codex"})
             return ProcessResult(0, '{"files":{"test_greeting.py":"from greeting import greeting"}}')
 
@@ -176,11 +190,17 @@ class SwarmTests(unittest.TestCase):
         run = swarm.start(spec, config, allow_paid=True)
         with self.assertRaisesRegex(SwarmError, "--allow-paid"):
             swarm.resume(run)
-        with patch.dict(os.environ, {"CLAUDE_TEST": "claude", "CODEX_TEST": "codex", "ROUTER_TEST": "router"}):
+        with patch.dict(os.environ, {"CLAUDE_TEST": "claude", "CODEX_TEST": "codex", "ROUTER_TEST": "router"}), patch(
+            "research_swarm.orchestrator.ModelPool.candidates", return_value={"free-python": {"context_limit": 8192}},
+        ):
             swarm.resume(run, allow_paid=True)
         self.assertEqual(swarm.status(run)["status"], "succeeded")
         self.assertEqual({a["agent"] for a in self.store.attempts(run)}, {"claude", "codex", "free-python"})
         self.assertEqual(sum(e["event"] == "tool_completed" for e in self.store.events(run)), 1)
+        self.assertEqual(sum(e["event"] == "supervisor_disagreement" for e in self.store.events(run)), 2)
+        self.assertEqual(sum(e["event"] == "supervisor_agreement" for e in self.store.events(run)), 2)
+        self.assertEqual(self.store.checkpoint(run, "output:note:revision")["note.txt"], "A verified greeting.")
+        self.assertTrue(all(a["identity"] for a in self.store.attempts(run)))
         self.assertTrue(swarm.replay(run)["passed"])
 
 

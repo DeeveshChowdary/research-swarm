@@ -320,3 +320,10 @@ pre {
 
 .graph-lines { width: 100%; height: 100%; }
 .run-header .run-id { margin-top: 0; }
+
+.badge.freellmapi { background: var(--blue-bg); color: var(--blue); }
+.badge.advertised, .badge.cooldown, .badge.not-advertised { background: var(--yellow-bg); color: var(--yellow); }
+.badge.benchmark-failed, .badge.pricing-conflict, .badge.unreachable { background: var(--red-bg); color: var(--red); }
+.model-cards { margin: 11px 0; }
+.model-entry { padding: 8px 0; border-top: 1px solid var(--line); margin-top: 6px; }
+.model-entry .row { margin-top: 5px; }

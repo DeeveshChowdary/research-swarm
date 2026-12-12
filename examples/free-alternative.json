@@ -1,0 +1,30 @@
+{
+  "primary_gateway": "freellmapi",
+  "cross_gateway_failover": false,
+  "gateways": {
+    "freellmapi": {
+      "kind": "freellmapi",
+      "base_url": "http://freellmapi:3001/v1",
+      "catalog_url": "http://127.0.0.1:3001/v1",
+      "key_env": "SWARM_FREELLMAPI_API_KEY",
+      "image": "research-swarm/openharness:local",
+      "network": "swarm-gateway",
+      "free_only": true,
+      "strict_pinning": true
+    }
+  },
+  "workers": [
+    {
+      "id": "free-candidate",
+      "gateway": "freellmapi",
+      "provider": "groq",
+      "model": "llama-3.1-8b-instant",
+      "route": "replace-with-unified-catalog-id",
+      "cost": "free",
+      "capabilities": ["coding"],
+      "rpm": 8,
+      "rpd": 60
+    }
+  ],
+  "verifier_image": "python:3.12-slim"
+}

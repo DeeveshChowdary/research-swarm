@@ -139,3 +139,39 @@ class BrowserTests(unittest.TestCase):
         screenshot = os.environ.get("SWARM_BROWSER_SCREENSHOT_DIR")
         if screenshot:
             page.screenshot(path=str(Path(screenshot) / "swarm-model-pool.png"), full_page=True)
+
+    def test_strict_gateway_is_not_connected_until_checked(self):
+        from playwright.sync_api import expect
+
+        class Catalog(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(b'{"data":[{"id":"groq/llama-3.1-8b-instant","context_window":32000}]}')
+
+            def log_message(self, *args):
+                pass
+
+        gateway = self.listen(ThreadingHTTPServer(("127.0.0.1", 0), Catalog))
+        sample = Path(__file__).parents[1] / "examples" / "live-providers.json"
+        config = json.loads(sample.read_text())
+        config["gateways"]["omniroute"]["catalog_url"] = gateway + "/v1"
+        config["supervisors"] = {
+            label: {"auth": "api_key", "model": "fixture", "image": "unused", "key_env": "TEST_GATEWAY"}
+            for label in ("claude", "codex")
+        }
+        environment = patch.dict(os.environ, {"SWARM_OMNIROUTE_API_KEY": "synthetic-only"})
+        environment.start()
+        self.addCleanup(environment.stop)
+        address = self.start(config)
+        page = self.browser.new_page()
+        self.addCleanup(page.close)
+        page.goto(address + "#pool")
+        expect(page.get_by_text("Unchecked", exact=True)).to_be_visible()
+        expect(page.get_by_text("Catalog connected", exact=True)).to_have_count(0)
+        page.get_by_role("button", name="Check connections").click()
+        expect(page.get_by_text("Catalog connected", exact=True)).to_be_visible()
+        expect(page.get_by_text("advertised", exact=True)).to_be_visible()
+        expect(page.get_by_text("32,000 context tokens", exact=False)).to_be_visible()
+        expect(page.get_by_text("tools passed", exact=True)).to_have_count(0)

@@ -6,9 +6,11 @@ import os
 import sys
 from pathlib import Path
 
-from . import demo
+from . import demo, experiment
+from .config import load_config
 from .model import SwarmError, canonical
 from .orchestrator import Orchestrator
+from .pool import ModelPool
 from .store import Store
 
 
@@ -39,6 +41,12 @@ def main(argv: list[str] | None = None) -> int:
     serve.add_argument("--config", type=Path, help="Optional live provider configuration")
     serve.add_argument("--catalog-url", help="Optional host-accessible OmniRoute /v1 URL for catalog discovery")
     serve.add_argument("--allow-paid", action="store_true", help="Allow individually approved native supervisor runs")
+    pool = commands.add_parser("pool", help="Discover pinned free models and optionally benchmark them")
+    trial = commands.add_parser("experiment", help="Run the independent three-model coding trial")
+    for command in (pool, trial):
+        command.add_argument("--config", type=Path, required=True)
+        command.add_argument("--benchmark", action="store_true", help="Run tool, JSON, and isolated coding probes")
+    trial.add_argument("--allow-paid", action="store_true", help="Opt in to native supervisor execution")
 
     args = parser.parse_args(argv)
     store = None
@@ -61,7 +69,29 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         store = Store(args.state_dir)
         swarm = Orchestrator(store)
-        if args.command in ("demo", "run"):
+        if args.command in ("pool", "experiment"):
+            raw = _read(args.config)
+            config = load_config(raw, fixture=True, allow_paid=True)
+            if not config["gateways"]:
+                raise SwarmError("Configure at least one strict gateway")
+            model_pool = ModelPool(store, config)
+            state = model_pool.measure() if args.benchmark else model_pool.discover()
+            if args.command == "pool":
+                print(canonical(state))
+            else:
+                candidates = model_pool.candidates()
+                ready = sorted(
+                    (worker for worker in config["workers"] if worker["id"] in candidates
+                     and "coding" in worker["capabilities"]),
+                    key=lambda worker: (worker["gateway"] != config["primary_gateway"], -worker.get("priority", 0),
+                                        worker["id"]),
+                )
+                spec = experiment.spec(ready)
+                run_id = swarm.start(spec, raw, fixture=True, allow_paid=args.allow_paid)
+                print(canonical({"run": run_id, "event": "run_created"}), file=sys.stderr, flush=True)
+                swarm.resume(run_id, allow_paid=args.allow_paid)
+                print(canonical(swarm.status(run_id)))
+        elif args.command in ("demo", "run"):
             is_demo = args.command == "demo"
             run_id = swarm.start(
                 demo.SPEC if is_demo else _read(args.task), _read(args.config) if args.config else {},

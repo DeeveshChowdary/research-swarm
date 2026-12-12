@@ -7,28 +7,41 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
-from .agents import Agents, secret
+from . import experiment
+from .agents import Agents
 from .config import capabilities, load_config
+from .gateways import identity
 from .model import SUPERVISORS, SwarmError, Unavailable, canonical, require, validate_plan, validate_review, validate_spec
+from .pool import ModelPool
 from .runtime import Docker, capture_files, workspace, write_files
 from .store import Store
+from .supervisors import require_auth
 from .verify import manifest, verify
 
 
-def select_worker(task: dict, workers: list[dict], stats: dict, attempts: list[dict], active: Counter) -> dict | None:
+def select_worker(
+    task: dict, workers: list[dict], stats: dict, attempts: list[dict], active: Counter,
+    *, primary_gateway: str | None = None,
+) -> dict | None:
     tried = {attempt["agent"] for attempt in attempts if attempt["status"] in ("failed", "unavailable")}
     candidates = []
     now = time.time()
+    ordered = task.get("worker_candidates")
     for worker in workers:
         name = worker["id"]
         successes, total, unavailable = stats.get(name, (0, 0, 0))
+        key = identity(worker) if "gateway" in worker else name
         if (
             task["capability"] in worker["capabilities"]
-            and active[name] < worker.get("concurrency", 1)
+            and (not ordered or name in ordered)
+            and active[key] < worker.get("concurrency", 1)
             and now >= unavailable + worker.get("cooldown_seconds", 30)
         ):
             reliability = (successes + 1) / (total + 2)
-            candidates.append(((name in tried, -worker.get("priority", 0), -reliability, name), worker))
+            candidates.append((
+                (name in tried, ordered.index(name) if ordered else 0, worker.get("gateway") != primary_gateway,
+                 -worker.get("priority", 0), -reliability, name), worker,
+            ))
     return min(candidates, key=lambda item: item[0])[1] if candidates else None
 
 
@@ -61,10 +74,11 @@ class Orchestrator:
     def start(self, spec: dict, raw_config: dict, *, fixture: bool = False, allow_paid: bool = False) -> str:
         spec = validate_spec(spec)
         config = load_config(raw_config, fixture=fixture, allow_paid=allow_paid)
+        require(not config["omniroute"], "Legacy OmniRoute combos are not safe for exact attribution. Migrate to gateways.")
         for agent in config["supervisors"].values():
-            agent["image"] = self.docker.image_id(agent["image"])
-        if config["omniroute"]:
-            gateway = config["omniroute"]
+            if "image" in agent:
+                agent["image"] = self.docker.image_id(agent["image"])
+        for gateway in config["gateways"].values():
             gateway["image"] = self.docker.image_id(gateway["image"])
         if config["verifier_image"]:
             config["verifier_image"] = self.docker.image_id(config["verifier_image"])
@@ -80,24 +94,26 @@ class Orchestrator:
                 return
             config = record["config"]
             require(not config["supervisors"] or allow_paid, "Use --allow-paid to resume native supervisors")
-            for agent in config["supervisors"].values():
-                secret(agent["key_env"])
-            if any("route" in worker for worker in config["workers"]):
-                secret(config["omniroute"]["key_env"])
+            require(not config.get("omniroute"), "Legacy OmniRoute combos cannot be resumed with strict attribution")
             self.store.recover(run)
             self.store.set_status(run, "running")
             try:
+                for label, agent in config["supervisors"].items():
+                    require_auth(label, agent, root)
+                if config.get("gateways") and self.store.checkpoint(run, "verification") is None:
+                    require(ModelPool(self.store, config, self.docker).candidates(refresh=True),
+                            "No verified free workers are ready. Check gateway status and run pool benchmarks.")
                 self._execute(run, root, record["spec"], config)
             except Exception as exc:
                 self.store.set_status(run, "failed", str(exc)[:1000])
                 raise
             self.store.set_status(run, "succeeded")
 
-    def _stage(self, run: str, name: str, call):
+    def _stage(self, run: str, name: str, call, *, actor: dict | None = None):
         saved = self.store.checkpoint(run, name)
         if saved is not None:
             return saved
-        self.store.event(run, "stage_started", {"name": name})
+        self.store.event(run, "stage_started", {"name": name, "identity": actor} if actor else {"name": name})
         try:
             if self.demo_delay and name != "plan":
                 time.sleep(self.demo_delay / 3)
@@ -112,10 +128,14 @@ class Orchestrator:
         agents = Agents(config, root / "workspaces", self.docker)
         task_brief = {key: spec[key] for key in ("objective", "inputs", "outputs")}
         task_brief["checks"] = [{"id": check["id"], "kind": check["kind"]} for check in spec["checks"]]
+
+        def checked(plan: dict) -> dict:
+            proposal = validate_plan(plan, spec, capabilities(config), {worker["id"] for worker in config["workers"]})
+            return experiment.check_plan(task_brief, proposal)
+
         plans = {
-            label: self._stage(run, f"plan:{label}", lambda: validate_plan(
-                agents.plan(label, task_brief), spec, capabilities(config),
-            ))
+            label: self._stage(run, f"plan:{label}", lambda: checked(agents.plan(label, task_brief)),
+                               actor=self._supervisor_identity(config, label))
             for label in SUPERVISORS
         }
 
@@ -123,15 +143,34 @@ class Orchestrator:
             primary = config["primary"]
             secondary = next(label for label in SUPERVISORS if label != primary)
             for author, reviewer in ((primary, secondary), (secondary, primary)):
+                proposed = plans[author]
                 review = self._stage(run, f"plan-review:{reviewer}", lambda: validate_review(
-                    agents.review(reviewer, "plan", task_brief, plans[author]),
-                ))
+                    agents.review(reviewer, "plan", task_brief, proposed),
+                ), actor=self._supervisor_identity(config, reviewer))
                 if review["approve"]:
-                    return {"author": author, "reviewer": reviewer, **plans[author]}
+                    return {"author": author, "reviewer": reviewer, **proposed}
+                self.store.event(run, "supervisor_disagreement", {
+                    "stage": "plan", "author": author, "reviewer": reviewer, "reason": review["reason"],
+                })
+                if author in config["supervisors"]:
+                    replacement = self._stage(run, f"plan-revision:{author}", lambda: checked(agents.plan(
+                        author, task_brief, {"proposal": proposed, "peer_plan": plans[reviewer], "feedback": review},
+                    )), actor=self._supervisor_identity(config, author))
+                    followup = self._stage(run, f"plan-revision-review:{reviewer}", lambda: validate_review(
+                        agents.review(reviewer, "plan", task_brief, replacement),
+                    ), actor=self._supervisor_identity(config, reviewer))
+                    if followup["approve"]:
+                        self.store.event(run, "supervisor_agreement", {
+                            "stage": "plan", "author": author, "reviewer": reviewer, "reason": followup["reason"],
+                        })
+                        return {"author": author, "reviewer": reviewer, **replacement}
             raise SwarmError("Both supervisors rejected their peer's plan")
 
         plan = self._stage(run, "plan", choose_plan)
         outputs = self._implement(run, root, agents, spec, plan, config)
+        if config["supervisors"]:
+            self._supervised_result(run, root, agents, task_brief, spec, plan, config, outputs)
+            return
         receipt = self._stage(run, "verification", lambda: self._verify(run, root, spec, outputs, config, "verify"))
         require(receipt["passed"], "Independent verification failed")
         reviews = {
@@ -143,16 +182,92 @@ class Orchestrator:
         require(all(review["approve"] for review in reviews.values()), "A supervisor rejected the result")
         self._publish(run, root, spec, outputs, receipt, reviews)
 
-    def _implement(self, run: str, root: Path, agents: Agents, spec: dict, plan: dict, config: dict) -> dict:
+    @staticmethod
+    def _supervisor_identity(config: dict, label: str) -> dict | None:
+        settings = config["supervisors"].get(label)
+        if settings:
+            return {"provider": "anthropic" if label == "claude" else "openai",
+                    "model": settings["model"], "auth": settings.get("auth", "api_key"),
+                    "attribution": "requested-cli-model"}
+        return None
+
+    def _supervised_result(self, run, root, agents, brief, spec, plan, config, outputs) -> None:
+        tasks = {task["id"] for task in plan["tasks"]}
+        notes = None
+        for iteration in range(2):
+            suffix = f":{iteration}"
+            receipt = self._stage(run, "verify-round" + suffix, lambda: self._verify(
+                run, root, spec, outputs, config, "verify" + str(iteration),
+            ))
+            reviews = {
+                label: self._stage(run, f"review-round:{label}" + suffix, lambda: validate_review(agents.review(
+                    label, "result", brief, {
+                        "files": outputs, "verification": receipt, "plan": plan, "previous_revisions": notes,
+                    },
+                ), tasks), actor=self._supervisor_identity(config, label))
+                for label in SUPERVISORS
+            }
+            if receipt["passed"] and all(review["approve"] for review in reviews.values()):
+                self._stage(run, "verification", lambda: receipt)
+                for label, review in reviews.items():
+                    self._stage(run, f"result-review:{label}", lambda: review)
+                if iteration:
+                    self.store.event(run, "supervisor_agreement", {
+                        "stage": "result", "round": iteration, "sha256": receipt["result_sha256"],
+                    })
+                self._publish(run, root, spec, outputs, receipt, reviews)
+                return
+            if iteration == 0:
+                self.store.event(run, "supervisor_disagreement", {
+                    "stage": "result", "verification_passed": receipt["passed"], "reviews": reviews,
+                })
+                notes = self._stage(run, "revision", lambda: self._revision(run, plan, receipt, reviews))
+                if notes["tasks"]:
+                    outputs = self._implement(run, root, agents, spec, plan, config, revision=notes)
+                    continue
+            self._stage(run, "verification", lambda: receipt)
+            for label, review in reviews.items():
+                self._stage(run, f"result-review:{label}", lambda: review)
+            raise SwarmError("Independent verification or supervisor approval failed after review")
+
+    def _revision(self, run: str, plan: dict, receipt: dict, reviews: dict) -> dict:
+        requested = {}
+        for label, review in reviews.items():
+            for task, instruction in review.get("revisions", {}).items():
+                requested.setdefault(task, {})[label] = instruction
+        if not requested and not receipt["passed"]:
+            requested = {task["id"]: {} for task in plan["tasks"]}
+        affected = set(requested)
+        while (added := {task["id"] for task in plan["tasks"] if affected.intersection(task["depends_on"])}) - affected:
+            affected.update(added)
+        return {
+            "tasks": sorted(affected), "instructions": requested,
+            "reviews": reviews,
+            "evidence": [{"id": check["id"], "errors": check["errors"]} for check in receipt["checks"] if not check["passed"]],
+            "attempt_cutoffs": {task["id"]: sum(row["task"] == task["id"] for row in self.store.attempts(run))
+                                for task in plan["tasks"]},
+        }
+
+    def _implement(
+        self, run: str, root: Path, agents: Agents, spec: dict, plan: dict, config: dict,
+        *, revision: dict | None = None,
+    ) -> dict:
         tasks = {task["id"]: task for task in plan["tasks"]}
+        affected = set(revision["tasks"]) if revision else set()
+        pool_state = ModelPool(self.store, config, self.docker)
+
+        def output_key(task_id: str) -> str:
+            return f"{task_id}:revision" if task_id in affected else task_id
+
         outputs = {
             task_id: value for task_id in tasks
-            if (value := self.store.checkpoint(run, f"output:{task_id}")) is not None
+            if (value := self.store.checkpoint(run, f"output:{output_key(task_id)}")) is not None
         }
         with ThreadPoolExecutor(max_workers=config["parallelism"]) as pool:
             while len(outputs) < len(tasks):
                 history = self.store.attempts(run)
                 reliability = self.store.reliability()
+                ready = pool_state.candidates() if config.get("gateways") else {}
                 active = Counter()
                 submitted = {}
                 exhausted = []
@@ -162,11 +277,28 @@ class Orchestrator:
                     if task_id in outputs or not set(task["depends_on"]) <= outputs.keys():
                         continue
                     attempts = [attempt for attempt in history if attempt["task"] == task_id]
-                    failures = [attempt for attempt in attempts if attempt["status"] in ("failed", "unavailable")]
+                    prior_failures = [attempt for attempt in attempts if attempt["status"] in ("failed", "unavailable")]
+                    cutoff = revision["attempt_cutoffs"][task_id] if revision else 0
+                    failures = [attempt for attempt in prior_failures if attempt["number"] > cutoff]
                     if len(failures) >= task.get("max_attempts", 3):
                         exhausted.append(task_id)
                         continue
-                    agent = self._assign(task, config, reliability, attempts, active)
+                    reservation = None
+                    candidates = [
+                        worker for worker in config["workers"] if "gateway" not in worker or worker["id"] in ready
+                    ]
+                    agent = self._assign(task, config, reliability, failures, active, candidates)
+                    while agent and "gateway" in agent:
+                        reservation = self.store.reserve_model(agent, 8, minimum=2)
+                        if reservation:
+                            pool_limit = ready[agent["id"]]["context_limit"]
+                            agent = {**agent, "request_budget": reservation[1]}
+                            if pool_limit:
+                                agent["context_limit"] = pool_limit
+                            break
+                        candidates = [candidate for candidate in candidates if "gateway" not in candidate
+                                      or identity(candidate) != identity(agent)]
+                        agent = self._assign(task, config, reliability, failures, active, candidates)
                     if agent is None:
                         continue
                     number = len(attempts) + 1
@@ -174,29 +306,40 @@ class Orchestrator:
                     for dependency in task["depends_on"]:
                         inputs.update(outputs[dependency])
                     local = workspace(root / "workspaces", f"{task_id}-{number}", inputs)
-                    self.store.start_attempt(run, task_id, number, agent, local)
-                    active[agent["id"]] += 1
+                    self.store.start_attempt(run, task_id, number, agent, local, attempts[-1] if attempts else None)
+                    active[identity(agent) if "gateway" in agent else agent["id"]] += 1
                     feedback = failures[-1]["error"] if failures else None
-                    future = pool.submit(_attempt, agents, agent, task, spec, inputs, local, feedback, self.demo_delay)
-                    submitted[future] = (task_id, number)
+                    work = task
+                    if revision:
+                        work = {**task, "revision": {
+                            "feedback": revision["instructions"].get(task_id, {}), "evidence": revision["evidence"],
+                        }}
+                    future = pool.submit(_attempt, agents, agent, work, spec, inputs, local, feedback, self.demo_delay)
+                    submitted[future] = (task_id, number, reservation)
                 if not submitted:
                     if exhausted:
                         raise SwarmError(f"Retry budget exhausted for: {', '.join(exhausted)}")
-                    raise SwarmError("No eligible workers are available. Resume after provider cooldown.")
+                    raise SwarmError("No eligible workers are available. Refresh the pool or resume after provider cooldown.")
                 for future in as_completed(submitted):
-                    task_id, number = submitted[future]
+                    task_id, number, reservation = submitted[future]
                     status, error, result, events = future.result()
-                    self.store.finish_attempt(run, task_id, number, status, error, result, events)
+                    if reservation:
+                        calls = [event for name, event in events if name == "gateway_call"]
+                        retry = max((call["quota"].get("retry_after", 0) for call in calls), default=0)
+                        self.store.finish_model(reservation[0], len(calls) if calls else None, retry)
+                    self.store.finish_attempt(run, task_id, number, status, error, result, events,
+                                              output_key=output_key(task_id))
                     if result is not None:
                         outputs[task_id] = result
         return {name: contents for result in outputs.values() for name, contents in result.items()}
 
-    @staticmethod
-    def _assign(task: dict, config: dict, reliability: dict, attempts: list[dict], active: Counter) -> dict | None:
+    def _assign(
+        self, task: dict, config: dict, reliability: dict, attempts: list[dict], active: Counter, candidates: list[dict],
+    ) -> dict | None:
         executor = task.get("executor", "worker")
         if executor != "worker":
-            return {"id": executor} if not active[executor] else None
-        return select_worker(task, config["workers"], reliability, attempts, active)
+            return {"id": executor, "supervisor_identity": self._supervisor_identity(config, executor)} if not active[executor] else None
+        return select_worker(task, candidates, reliability, attempts, active, primary_gateway=config.get("primary_gateway"))
 
     def _verify(self, run: str, root: Path, spec: dict, outputs: dict, config: dict, label: str) -> dict:
         return verify(

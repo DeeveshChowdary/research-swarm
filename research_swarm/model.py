@@ -137,7 +137,7 @@ def validate_spec(spec: Any) -> dict:
     }
 
 
-def validate_plan(plan: Any, spec: dict, capabilities: set[str]) -> dict:
+def validate_plan(plan: Any, spec: dict, capabilities: set[str], workers: set[str] | None = None) -> dict:
     object_fields(plan, {"tasks"}, set(), "plan")
     tasks = plan["tasks"]
     require(isinstance(tasks, list) and 1 <= len(tasks) <= 64, "Plan must contain 1–64 tasks")
@@ -146,7 +146,7 @@ def validate_plan(plan: Any, spec: dict, capabilities: set[str]) -> dict:
     for item in tasks:
         object_fields(
             item, {"id", "instruction", "capability", "depends_on", "outputs"},
-            {"executor", "max_attempts"}, "plan task",
+            {"executor", "max_attempts", "worker_candidates"}, "plan task",
         )
         name = identifier(item["id"], "task ID")
         require(name not in known, f"Duplicate task ID: {name}")
@@ -157,6 +157,10 @@ def validate_plan(plan: Any, spec: dict, capabilities: set[str]) -> dict:
         require(executor in ("worker", *SUPERVISORS), f"Invalid executor: {executor}")
         require(executor != "worker" or capability in capabilities, f"No worker for capability: {capability}")
         bounded_int(item.get("max_attempts", 3), 1, 10, "max_attempts")
+        if "worker_candidates" in item:
+            candidates = strings(item["worker_candidates"], "worker candidates", nonempty=True)
+            require(executor == "worker" and len(candidates) == len(set(candidates))
+                    and (workers is None or set(candidates) <= workers), f"Unknown or duplicate worker candidate for {name}")
         dependencies = strings(item["depends_on"], "dependencies")
         require(len(dependencies) == len(set(dependencies)), f"Duplicate dependency for {name}")
         outputs.extend(artifact_path(path) for path in strings(item["outputs"], "task outputs", nonempty=True))
@@ -173,8 +177,14 @@ def validate_plan(plan: Any, spec: dict, capabilities: set[str]) -> dict:
     return {"tasks": tasks}
 
 
-def validate_review(review: Any) -> dict:
-    object_fields(review, {"approve", "reason"}, set(), "review")
+def validate_review(review: Any, tasks: set[str] | None = None) -> dict:
+    object_fields(review, {"approve", "reason"}, {"revisions"} if tasks is not None else set(), "review")
     require(type(review["approve"]) is bool, "Review approval must be boolean")
     string(review["reason"], "review reason")
+    if "revisions" in review:
+        revisions = review["revisions"]
+        require(isinstance(revisions, dict) and revisions.keys() <= tasks, "Revisions must use existing task IDs")
+        require(not review["approve"] or not revisions, "An approval cannot include required revisions")
+        for instruction in revisions.values():
+            string(instruction, "revision instruction")
     return review

@@ -7,6 +7,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
+from .gateways import assignment
 from .model import SwarmError, canonical, require
 
 SCHEMA = """
@@ -49,6 +50,25 @@ CREATE TABLE IF NOT EXISTS dashboard_settings (
     name TEXT PRIMARY KEY,
     body TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS attempt_assignments (
+    run TEXT NOT NULL,
+    task TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    identity TEXT NOT NULL,
+    PRIMARY KEY (run, task, number),
+    FOREIGN KEY (run, task, number) REFERENCES attempts(run, task, number)
+);
+CREATE TABLE IF NOT EXISTS model_usage (
+    id INTEGER PRIMARY KEY,
+    provider TEXT NOT NULL,
+    model TEXT NOT NULL,
+    time REAL NOT NULL,
+    requests INTEGER NOT NULL,
+    finished INTEGER NOT NULL DEFAULT 0,
+    retry_until REAL NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS model_usage_target ON model_usage(provider, model, time);
+CREATE TABLE IF NOT EXISTS model_benchmarks (target TEXT PRIMARY KEY, body TEXT NOT NULL);
 """
 
 
@@ -60,13 +80,13 @@ class Store:
         self.db.row_factory = sqlite3.Row
         try:
             self.db.execute("PRAGMA foreign_keys=ON")
-            if self.db.execute("PRAGMA user_version").fetchone()[0] == 0:
+            if self.db.execute("PRAGMA user_version").fetchone()[0] < 2:
                 with (self.root / "schema.lock").open("a") as lock:
                     fcntl.flock(lock, fcntl.LOCK_EX)
-                    if self.db.execute("PRAGMA user_version").fetchone()[0] == 0:
+                    if self.db.execute("PRAGMA user_version").fetchone()[0] < 2:
                         if self.db.execute("PRAGMA journal_mode").fetchone()[0] != "wal":
                             self.db.execute("PRAGMA journal_mode=WAL")
-                        self.db.executescript("BEGIN IMMEDIATE;\n" + SCHEMA + "\nPRAGMA user_version=1;\nCOMMIT;")
+                        self.db.executescript("BEGIN IMMEDIATE;\n" + SCHEMA + "\nPRAGMA user_version=2;\nCOMMIT;")
         except BaseException:
             self.db.close()
             raise
@@ -146,10 +166,73 @@ class Store:
 
     def attempts(self, run: str) -> list[dict]:
         rows = self.db.execute(
-            "SELECT task, number, agent, workspace, status, error, updated "
-            "FROM attempts WHERE run = ? ORDER BY task, number", (run,),
+            "SELECT task, number, agent, workspace, status, error, updated, identity FROM attempts "
+            "LEFT JOIN attempt_assignments USING (run, task, number) WHERE run = ? ORDER BY task, number", (run,),
         )
-        return [dict(row) for row in rows]
+        return [{**row, "identity": json.loads(row["identity"]) if row["identity"] else None} for row in rows]
+
+    def model_quota(self, worker: dict) -> dict:
+        now = time.time()
+        recent, daily, retry_until = self.db.execute(
+            "SELECT COALESCE(SUM(CASE WHEN time > ? OR (finished = 0 AND time > ?) THEN requests END), 0), "
+            "COALESCE(SUM(requests), 0), COALESCE(MAX(retry_until), 0) FROM model_usage "
+            "WHERE provider = ? AND model = ? AND time > ?",
+            (now - 60, now - 240, worker["provider"], worker["model"], now - 86400),
+        ).fetchone()
+        return {
+            "minute_used": recent, "day_used": daily, "rpm": worker.get("rpm"), "rpd": worker.get("rpd"),
+            "retry_until": retry_until,
+        }
+
+    def reserve_model(self, worker: dict, desired: int, *, minimum: int = 1) -> tuple[int, int] | None:
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            quota = self.model_quota(worker)
+            if quota["retry_until"] > time.time():
+                return None
+            rpm = quota["rpm"]
+            rpd = quota["rpd"]
+            room = min(desired, rpm - quota["minute_used"] if rpm else desired,
+                       rpd - quota["day_used"] if rpd else desired)
+            if room < minimum:
+                return None
+            row = self.db.execute(
+                "INSERT INTO model_usage (provider, model, time, requests) VALUES (?, ?, ?, ?)",
+                (worker["provider"], worker["model"], time.time(), room),
+            )
+            return row.lastrowid, room
+
+    def finish_model(self, reservation: int, calls: int | None, retry_after: int = 0) -> None:
+        now = time.time()
+        with self.db:
+            self.db.execute(
+                "UPDATE model_usage SET time = ?, requests = MIN(requests, COALESCE(?, requests)), "
+                "finished = 1, retry_until = ? WHERE id = ?",
+                (now, calls, now + retry_after, reservation),
+            )
+
+    def save_benchmark(self, target: str, record: dict) -> None:
+        with self.db:
+            self.db.execute("INSERT OR REPLACE INTO model_benchmarks VALUES (?, ?)", (target, canonical(record)))
+
+    def benchmarks(self) -> dict:
+        return {key: json.loads(body) for key, body in self.db.execute("SELECT target, body FROM model_benchmarks")}
+
+    def model_telemetry(self) -> dict:
+        recent = {}
+        rows = self.db.execute(
+            "SELECT body FROM events WHERE event = 'gateway_call' ORDER BY seq DESC LIMIT 2000"
+        )
+        for row in rows:
+            call = json.loads(row["body"])
+            key = (call["gateway"], call["provider"], call["model"])
+            status = recent.setdefault(key, {})
+            if call["quota"] and "quota" not in status:
+                status["quota"] = call["quota"]
+            if call["status"] != "passed" and "failure" not in status:
+                status["failure"] = (f"HTTP {call['http_status']}" if call.get("http_status")
+                                     else call.get("error", call["status"]))
+        return recent
 
     def reliability(self) -> dict[str, tuple[int, int, float]]:
         rows = self.db.execute(
@@ -158,21 +241,32 @@ class Store:
         )
         return {agent: (passed, total, unavailable) for agent, passed, total, unavailable in rows}
 
-    def start_attempt(self, run: str, task: str, number: int, agent: dict, path: Path) -> None:
+    def start_attempt(
+        self, run: str, task: str, number: int, agent: dict, path: Path, previous: dict | None = None,
+    ) -> None:
         relative = path.relative_to(self.root / run).as_posix()
         with self.db:
             self.db.execute(
                 "INSERT INTO attempts VALUES (?, ?, ?, ?, ?, 'running', NULL, ?)",
                 (run, task, number, agent["id"], relative, time.time()),
             )
+            target = assignment(agent) or agent.get("supervisor_identity")
+            if target:
+                self.db.execute("INSERT INTO attempt_assignments VALUES (?, ?, ?, ?)",
+                                (run, task, number, canonical(target)))
+            if previous and previous["agent"] != agent["id"]:
+                self._event(run, "worker_failover", {
+                    "task": task, "attempt": number, "from_agent": previous["agent"], "to_agent": agent["id"],
+                    "from_identity": previous["identity"], "to_identity": target, "reason": previous["error"],
+                })
             self._event(run, "attempt_started", {
                 "task": task, "attempt": number, "agent": agent["id"], "workspace": relative,
-                "route": agent.get("route"),
+                "route": agent.get("route"), "identity": target,
             })
 
     def finish_attempt(
         self, run: str, task: str, number: int, status: str,
-        error: str | None = None, result: dict | None = None, audit: list | None = None,
+        error: str | None = None, result: dict | None = None, audit: list | None = None, *, output_key: str | None = None,
     ) -> None:
         with self.db:
             self.db.execute(
@@ -182,7 +276,7 @@ class Store:
             for name, details in audit or ():
                 self._event(run, name, {"task": task, "attempt": number, **details})
             if result is not None:
-                self._save(run, f"output:{task}", result)
+                self._save(run, f"output:{output_key or task}", result)
             self._event(run, "attempt_" + status, {"task": task, "attempt": number, "error": error})
 
     def recover(self, run: str) -> None:

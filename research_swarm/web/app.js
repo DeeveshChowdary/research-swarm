@@ -5,7 +5,7 @@ const EXAMPLE = "Compare retrieval strategies for a small, frequently updated do
 const TABS = [["swarm", "Swarm"], ["attempts", "Attempts"], ["artifacts", "Artifacts"],
   ["logs", "Logs"], ["verification", "Verification"]];
 const LABELS = {
-  demo: "Demo", live: "Live", mixed: "Mixed", native: "Real", omniroute: "OmniRoute",
+  demo: "Demo", live: "Live", mixed: "Mixed", native: "Real", omniroute: "OmniRoute", freellmapi: "FreeLLMAPI",
   mock: "Mock", succeeded: "Completed", passed: "Passed", pending: "Pending", running: "Running",
   blocked: "Waiting", failed: "Failed", unavailable: "Unavailable", interrupted: "Interrupted",
 };
@@ -137,7 +137,7 @@ function renderHistory() {
 function metaPhase(run) {
   if (run.status === "succeeded") return 4;
   if (run.verification?.passed) return 3;
-  if (run.verification || run.stages.includes("verification")) return 2;
+  if (run.verification || run.stages.some((stage) => stage === "verification" || stage.startsWith("verify-round:"))) return 2;
   if (run.plan) return 1;
   return 0;
 }
@@ -199,7 +199,7 @@ function agentsById(run) {
 
 function agentName(agent) {
   if (!agent) return "Unknown agent";
-  if (agent.kind === "omniroute") return agent.model || agent.name;
+  if (agent.kind === "omniroute" || agent.kind === "freellmapi") return agent.model || agent.name;
   return agent.name;
 }
 
@@ -286,7 +286,7 @@ function swarmView(run) {
   }
   for (const stage of run.stages) {
     const [phase, label] = stage.split(":");
-    if (label) jobs.set(label, [phase === "plan" ? "Planning" : "Reviewing"]);
+    if (agents.has(label)) jobs.set(label, [phase === "plan" || phase === "plan-revision" ? "Planning" : "Reviewing"]);
   }
   const chips = run.agents.map((agent) =>
     node("div", {class: "agent-chip" + (jobs.has(agent.id) ? " active" : "")},
@@ -316,7 +316,8 @@ function attemptsView(run) {
         node("span", {}, "Attempt " + attempt.number), badge(attemptStatus),
         node("span", {class: "row"}, node("strong", {}, agentName(agent)), agent ? badge(agent.kind) : null),
         node("span", {class: "attempt-meta"}, timeText(attempt.updated, true),
-          agent?.kind === "native" && agent.model ? " · " + agent.model : ""),
+          attempt.identity ? " · " + [attempt.identity.gateway, attempt.identity.provider, attempt.identity.model]
+            .filter(Boolean).join(" / ") : ""),
         attempt.error ? node("span", {class: "attempt-message"}, attempt.error) : null);
     });
     return node("article", {class: "record" + (task.id === store.focusTask ? " highlight" : ""), id: "attempts-" + task.id},
@@ -421,6 +422,10 @@ function describeEvent(event) {
     case "check_started": return "Checking " + event.check + " · " + event.phase;
     case "check_finished": return event.check + (event.passed ? " passed" : " failed") + " · " + event.phase;
     case "tool_completed": return event.tool + (event.passed ? " completed" : " failed") + " · " + event.task;
+    case "gateway_call": return event.provider + " / " + event.model + " via " + event.gateway + " · " + event.status;
+    case "worker_failover": return "Worker failover · " + event.from_agent + " → " + event.to_agent;
+    case "supervisor_disagreement": return "Supervisor disagreement · " + event.stage;
+    case "supervisor_agreement": return "Supervisor agreement · " + event.stage;
     case "artifacts_published": return "Verified artifacts published";
     case "replay_passed": return "Replay reproduced the result";
     default: return event.event.replaceAll("_", " ") + (event.task ? " · " + event.task : "");
@@ -509,8 +514,67 @@ function updateForm() {
 }
 
 function providerStatus(agent) {
+  if (agent.auth === "session" && agent.configured) {
+    if (agent.authenticated === true) return badge("ready", "CLI session authenticated");
+    if (agent.authenticated === false) return badge("unavailable", "No supported CLI session");
+    return badge("neutral", "Session unchecked");
+  }
   return agent.configured ? agent.credential_ready ? badge("ready", "Credential available") : badge("unavailable", "Credential missing")
     : badge("neutral", "Unconfigured");
+}
+
+function exactPoolSection(pool) {
+  const exact = pool.exact_pool;
+  const toolbar = node("div", {class: "row"},
+    button("Check connections", "catalog"), button("Benchmark free models", "benchmark"));
+  const gatewayCards = Object.entries(exact.gateways).map(([name, gateway]) =>
+    node("article", {class: "provider-card"},
+      node("strong", {}, name),
+      node("div", {class: "row"}, badge(gateway.kind),
+        gateway.connected === true ? badge("ready", "Catalog connected") : gateway.connected === false
+          ? badge("failed", "Unreachable") : badge("neutral", "Unchecked")),
+      gateway.error ? node("p", {}, gateway.error) : null));
+  const modelCards = exact.models.map((model) =>
+    node("article", {class: "record"}, node("strong", {class: "mono"}, model.provider + " / " + model.model),
+      model.routes.map((route) => {
+        const status = route.status.replaceAll("-", " ");
+        const benchmark = route.benchmark;
+        const quota = route.quota;
+        const limit = (used, max) => max ? used + " / " + max : used + " / unknown";
+        return node("div", {class: "model-entry"},
+          node("div", {class: "row"}, badge(route.status, status), badge("neutral", route.gateway),
+            node("span", {class: "subtle"}, route.capabilities.join(", "))),
+          node("p", {}, (route.context_limit ? route.context_limit.toLocaleString() + " context tokens" : "Context unknown") +
+            " · " + route.successes + " / " + route.attempts + " successful attempts"),
+          node("p", {}, "Local quota: " + limit(quota.minute_used, quota.rpm) + " per minute · " +
+            limit(quota.day_used, quota.rpd) + " per day"),
+          quota.retry_until * 1000 > Date.now()
+            ? node("p", {}, "Provider retry after " + timeText(quota.retry_until, true)) : null,
+          Object.keys(route.provider_quota).length ? node("p", {}, "Reported quota: " +
+            Object.entries(route.provider_quota).map(([name, value]) => name.replaceAll("_", " ") + " " + value).join(" · ")) : null,
+          route.last_provider_failure ? node("p", {}, "Last provider failure: " + route.last_provider_failure) : null,
+          benchmark ? node("div", {class: "row"}, Object.entries(benchmark.checks).map(([name, passed]) =>
+            badge(passed ? "passed" : "failed", name + (passed ? " passed" : " failed")))) : null,
+          benchmark ? Object.values(benchmark.errors).map((error) => node("p", {}, error)) : null);
+      })));
+  const draft = store.draft || pool.workers;
+  return node("section", {class: "panel pool-section"}, heading("Gateway model pool", toolbar),
+    node("p", {}, "Free workers only. Primary gateway: " + exact.policy.primary +
+      ". Gateway failover " + (exact.policy.cross_gateway_failover ? "enabled." : "disabled.") +
+      " Actual provider/model identity is checked on every generation."),
+    node("div", {class: "provider-grid"}, gatewayCards),
+    node("div", {class: "stack model-cards"}, modelCards),
+    node("form", {id: "worker-form"},
+      node("div", {class: "worker-head", "aria-hidden": "true"},
+        ["Worker ID", "Pinned route", "Capabilities", "Priority", "Enabled"].map((label) => node("span", {}, label))),
+      node("div", {class: "worker-list"}, draft.map((worker, index) =>
+        node("div", {class: "worker-fields", "data-index": index},
+          workerField("Worker ID", node("input", {name: "id", value: worker.id, readonly: ""})),
+          workerField("Pinned route", node("input", {name: "route", value: worker.route || "", readonly: ""})),
+          workerField("Capabilities", node("input", {name: "capabilities", value: worker.capabilities.join(", "), required: ""})),
+          workerField("Priority", node("input", {name: "priority", type: "number", min: -100, max: 100, value: worker.priority, required: ""})),
+          workerField("Enabled", node("input", {name: "enabled", type: "checkbox", checked: worker.enabled ? "" : null}))))),
+      node("div", {class: "row pool-actions"}, node("button", {type: "submit", class: "button button-primary"}, "Save pool"))));
 }
 
 function workerField(name, input) {
@@ -540,14 +604,14 @@ function renderPool(message = "", kind = "") {
       node("article", {class: "provider-card"}, node("strong", {}, agent.name),
         node("div", {class: "row"}, badge("native"), providerStatus(agent)),
         agent.model ? node("p", {class: "mono"}, agent.model) : null))));
-  const gateway = node("section", {class: "panel pool-section"},
+  const gateway = pool.exact_pool ? exactPoolSection(pool) : node("section", {class: "panel pool-section"},
     heading("OmniRoute free pool", pool.gateway.configured
       ? button("Refresh catalog", "catalog", "neutral", {disabled: !pool.gateway.credential_ready}) : null));
-  if (!pool.gateway.configured) {
+  if (!pool.exact_pool && !pool.gateway.configured) {
     gateway.append(node("p", {}, "OmniRoute is unconfigured. Start the server with a provider config to see and manage allowlisted routes."),
-      node("pre", {class: "setup-command"}, "python3 -m research_swarm serve --config examples/providers.json"),
+      node("pre", {class: "setup-command"}, "python3 -m research_swarm serve --config examples/live-providers.json"),
       node("p", {}, "Credentials are read from the server environment."));
-  } else {
+  } else if (!pool.exact_pool) {
     gateway.append(node("p", {}, "Only free routes approved in the server configuration appear here. Worker changes apply to new runs."),
       node("ul", {class: "routes"}, pool.gateway.routes.map((name) =>
         node("li", {}, node("span", {class: "mono"}, name), store.catalog
@@ -740,13 +804,16 @@ $("pool-content").addEventListener("click", async (event) => {
     store.draft.push({id: "", route: store.pool.gateway.routes[0], capabilities: [], priority: 0, enabled: true});
     renderPool();
     $("worker-form").querySelector(".worker-fields:last-child [name=id]").focus();
-  } else if (action === "catalog") {
+  } else if (action === "catalog" || action === "benchmark") {
     control.disabled = true;
-    control.textContent = "Refreshing…";
+    control.textContent = action === "benchmark" ? "Benchmarking…" : "Refreshing…";
     try {
-      const result = await api("/pool/catalog", "POST", {});
-      store.catalog = result.available;
-      renderPool("Catalog updated.", "success");
+      const result = await api("/pool/" + action, "POST", {});
+      if (result.exact_pool) {
+        store.pool = result;
+        modelStatus();
+      } else store.catalog = result.available;
+      renderPool(action === "benchmark" ? "Benchmarks complete." : "Connection checks complete.", "success");
     } catch (error) {
       renderPool(error.message, "error");
     }
@@ -760,7 +827,9 @@ $("pool-content").addEventListener("submit", async (event) => {
   submit.textContent = "Saving…";
   store.draft = readDraft();
   try {
-    store.pool = await api("/pool/workers", "PUT", {workers: store.draft});
+    const settings = store.pool.exact_pool ? store.draft.map(({id, priority, enabled, capabilities}) =>
+      ({id, priority, enabled, capabilities})) : store.draft;
+    store.pool = await api("/pool/workers", "PUT", {workers: settings});
     store.draft = null;
     modelStatus();
     renderPool("Pool saved for future runs.", "success");

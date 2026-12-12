@@ -18,8 +18,10 @@ from . import demo, objectives
 from .config import load_config
 from .model import SUPERVISORS, SwarmError, artifact_path, canonical, object_fields, require, string
 from .orchestrator import Orchestrator
+from .pool import ModelPool
 from .runtime import capture_files
 from .store import Store
+from .supervisors import auth_status
 from .verify import manifest
 
 LOG = logging.getLogger(__name__)
@@ -55,14 +57,18 @@ def supervisor(label: str, config: dict, *, for_run: bool) -> dict:
         "kind": "native" if settings or not for_run else "mock",
         "model": settings["model"] if settings else None,
         "configured": bool(settings),
-        "credential_ready": bool(settings and os.environ.get(settings["key_env"])) if not for_run else None,
+        "auth": settings.get("auth", "api_key" if "key_env" in settings else "session") if settings else None,
+        "credential_ready": bool(settings and os.environ.get(settings.get("key_env", ""))) if not for_run else None,
     }
 
 
-def worker_description(worker: dict) -> dict:
+def worker_description(worker: dict, gateways: dict | None = None) -> dict:
+    gateway = (gateways or {}).get(worker.get("gateway"))
     return {
         "id": worker["id"], "name": worker["id"], "role": "worker",
-        "kind": "omniroute" if "route" in worker else "mock", "model": worker.get("route"),
+        "kind": gateway["kind"] if gateway else "omniroute" if "route" in worker else "mock",
+        "model": worker.get("model", worker.get("route")), "route": worker.get("route"),
+        "gateway": worker.get("gateway"), "provider": worker.get("provider"),
         "capabilities": worker["capabilities"], "enabled": worker.get("enabled", True),
         "priority": worker.get("priority", 0),
         "concurrency": worker.get("concurrency", 1), "cooldown_seconds": worker.get("cooldown_seconds", 30),
@@ -145,7 +151,7 @@ class Dashboard:
         if not fixture:
             require(self.allow_paid and body.get("approve_cost") is True,
                     "Live supervisors require server-side --allow-paid and explicit cost approval")
-            require(self._ready(config), "Configure the supervisor and gateway credentials in the server environment")
+            require(self._ready(store, config), "Check the native logins and benchmark the pinned free workers first")
         run = Orchestrator(store).start(objectives.spec(objective), config, fixture=fixture, allow_paid=not fixture)
         self._queue(run, "execute", paced=fixture, cost=not fixture)
         return {"id": run}
@@ -219,7 +225,7 @@ class Dashboard:
             **summary, "tasks": tasks, "verification": verified,
             "artifacts": [{"name": name, "sha256": hash_value} for name, hash_value in hashes.items()],
             "agents": [*(supervisor(label, record["config"], for_run=True) for label in SUPERVISORS),
-                       *(worker_description(worker) for worker in record["config"]["workers"])],
+                       *(worker_description(worker, record["config"].get("gateways")) for worker in record["config"]["workers"])],
             "plan": {"author": plan["author"], "reviewer": plan["reviewer"]} if plan else None,
             "stages": sorted(active_stages) if summary["status"] == "running" else [],
             "reviews": {label: store.checkpoint(run, f"result-review:{label}") for label in SUPERVISORS},
@@ -241,30 +247,62 @@ class Dashboard:
         return {"name": name, "content": data[name], "sha256": expected}
 
     @staticmethod
-    def _ready(config: dict) -> bool:
-        gateway = config.get("omniroute")
-        return bool(gateway and os.environ.get(gateway["key_env"]) and all(
-            os.environ.get(config.get("supervisors", {}).get(label, {}).get("key_env", "")) for label in SUPERVISORS
-        ))
+    def _ready(store: Store, config: dict) -> bool:
+        if not config.get("gateways"):
+            return False
+        native = store.setting("supervisor_status") or {}
+        for label in SUPERVISORS:
+            settings = config["supervisors"][label]
+            if settings.get("auth", "api_key" if "key_env" in settings else "session") == "session":
+                if native.get(label, {}).get("authenticated") is not True:
+                    return False
+            elif not os.environ.get(settings["key_env"]):
+                return False
+        normalized = load_config(config, fixture=False, allow_paid=True)
+        return bool(ModelPool(store, normalized).candidates())
 
     def model_pool(self, store: Store) -> dict:
         config = self._live_config(store) if self.config else {}
         gateway = config.get("omniroute")
+        provided = [supervisor(label, config, for_run=False) for label in SUPERVISORS]
+        exact = None
+        if config.get("gateways"):
+            normalized = load_config(config, fixture=False, allow_paid=True)
+            exact = ModelPool(store, normalized).status()
+            checks = store.setting("supervisor_status") or {}
+            provided = [{**provider, "authenticated": checks.get(provider["id"], {}).get("authenticated")}
+                        for provider in provided]
         return {
-            "supervisors": [supervisor(label, config, for_run=False) for label in SUPERVISORS],
-            "workers": [worker_description(worker) for worker in config.get("workers", [])],
+            "supervisors": provided,
+            "workers": [worker_description(worker, config.get("gateways")) for worker in config.get("workers", [])],
             "mock_workers": [worker_description(worker) for worker in objectives.WORKERS],
             "gateway": {
                 "configured": bool(gateway), "credential_ready": bool(gateway and os.environ.get(gateway["key_env"])),
                 "routes": sorted(gateway["free_routes"]) if gateway else [],
             },
-            "live_configured": bool(self.config), "live_ready": self._ready(config) and self.allow_paid,
-            "paid_opt_in": self.allow_paid,
+            "live_configured": bool(self.config), "live_ready": self._ready(store, config) and self.allow_paid,
+            "paid_opt_in": self.allow_paid, "exact_pool": exact,
+            "legacy": bool(gateway),
         }
 
     def save_workers(self, store: Store, body: dict) -> dict:
         object_fields(body, {"workers"}, set(), "pool update")
-        config = {**self._live_config(store), "workers": body["workers"]}
+        current = self._live_config(store)
+        if current.get("gateways"):
+            authoritative = {worker["id"]: worker for worker in self.config["workers"]}
+            require(isinstance(body["workers"], list), "workers must be a list")
+            updated = {}
+            for worker in body["workers"]:
+                object_fields(worker, {"id", "priority", "enabled", "capabilities"}, set(), "worker settings")
+                name = worker["id"]
+                require(name in authoritative and name not in updated, "Unknown or duplicate pinned worker")
+                updated[name] = {**authoritative[name], **worker}
+            require(updated.keys() == authoritative.keys(), "Manage exact provider routes in the server configuration")
+            config = {**current, "workers": list(updated.values())}
+            load_config(config, fixture=False, allow_paid=True)
+            store.save_setting("workers", config["workers"])
+            return self.model_pool(store)
+        config = {**current, "workers": body["workers"]}
         load_config(config, fixture=False, allow_paid=True)
         routes = set(config["omniroute"]["free_routes"])
         require(all(worker["route"] in routes for worker in body["workers"]),
@@ -274,6 +312,13 @@ class Dashboard:
 
     def catalog(self, store: Store) -> dict:
         config = self._live_config(store)
+        if config.get("gateways"):
+            normalized = load_config(config, fixture=False, allow_paid=True)
+            store.save_setting("supervisor_status", {
+                label: auth_status(label, settings) for label, settings in normalized["supervisors"].items()
+            })
+            ModelPool(store, normalized).discover()
+            return self.model_pool(store)
         gateway = config["omniroute"]
         require(gateway is not None, "Configure OmniRoute before refreshing its catalog")
         # The operator sets the endpoint at startup. Browser input cannot choose a destination.
@@ -294,6 +339,12 @@ class Dashboard:
         advertised = {item["id"] for item in data["data"]
                       if isinstance(item, dict) and isinstance(item.get("id"), str)}
         return {"available": sorted(advertised & set(gateway["free_routes"]))}
+
+    def benchmark(self, store: Store) -> dict:
+        normalized = load_config(self._live_config(store), fixture=False, allow_paid=True)
+        require(bool(normalized["gateways"]), "Configure strict free gateways before benchmarking")
+        ModelPool(store, normalized).measure()
+        return self.model_pool(store)
 
 
 def make_server(dashboard: Dashboard, port: int) -> ThreadingHTTPServer:
@@ -358,6 +409,9 @@ def make_server(dashboard: Dashboard, port: int) -> ThreadingHTTPServer:
                 elif self.command == "POST" and path == "/api/pool/catalog":
                     object_fields(self._body(), set(), set(), "catalog request")
                     self._json(200, dashboard.catalog(store))
+                elif self.command == "POST" and path == "/api/pool/benchmark":
+                    object_fields(self._body(), set(), set(), "benchmark request")
+                    self._json(200, dashboard.benchmark(store))
                 else:
                     self._run_endpoint(dashboard, store, request)
 

@@ -12,7 +12,7 @@ Open [the local dashboard](http://127.0.0.1:8765). Enter a research objective an
 
 Demo mode uses mock supervisors and workers to generate a deterministic research worksheet for the submitted objective. It needs no credentials and performs no model calls. The dashboard also shows runs created by the existing CLI when both use the same state directory.
 
-For live runs, set up the providers below and start the dashboard with `python3 -m research_swarm serve --config examples/providers.json --allow-paid`. Native Claude Code and Codex may bill their accounts. Select **Live** and approve potential charges for each submission or resume. The server keeps credentials in the provider environment. The **Model pool** page edits worker routes, capabilities, priorities, and enablement for future runs. It can refresh the read-only OmniRoute catalog using the configured gateway key. If the worker gateway hostname is only resolvable inside Docker, pass `--catalog-url http://127.0.0.1:20128/v1` with the corresponding host-accessible gateway URL.
+For live runs, start the dashboard with `python3 -m research_swarm serve --config examples/live-providers.json --allow-paid`. In **Model pool**, choose **Check connections** and then **Benchmark free models**. The page distinguishes catalog reachability, CLI login status, and measured model readiness. Worker capabilities, priority, and enablement can be edited for future runs. Exact routes and authorization are set in the server configuration. Select **Live** and approve native supervisor execution for each submission or resume.
 
 Text objectives create three Markdown deliverables with checks for structure, objective preservation, and cross-references. Semantic review is handled by the supervisors. For project-specific code, math, or benchmark checks, use a custom task manifest through the CLI and follow its run in the dashboard.
 
@@ -37,45 +37,58 @@ To install the CLI, run `python3 -m venv .venv` and `.venv/bin/pip install .`. T
 
 ## How execution works
 
-- Claude Code and Codex each propose a dependency plan from the same task brief. A peer must approve the selected plan. Either supervisor can take an implementation assignment by returning declared files, and both supervisors review the verified result independently.
-- The scheduler matches task capabilities to enabled workers, skips models in cooldown or at their concurrency limit, and prefers workers that have yet to fail the task. It uses configured priority and recorded success rate to rank eligible workers. OmniRoute handles quota-aware routing inside each worker's model or combo.
+- Claude Code and Codex each propose a dependency plan from the same task brief. A peer must approve the selected plan. Either supervisor can delegate ordered worker candidates, implement an assignment independently, or request a revision. The orchestrator records objections, lets the author revise the plan, checkpoints rerun tasks and their dependents, and uses rerun verification and both reviews to decide publication.
+- The scheduler matches task capabilities to enabled workers, skips models in cooldown or at their concurrency limit, and prefers workers that have yet to fail the task. It uses configured priority and recorded success rate to rank eligible workers. The gateway and the local reservation ledger both constrain quota. The scheduler records model changes and the reason for retrying under a new provider identity.
 - Each attempt receives a fresh workspace containing public inputs and the outputs of its declared dependencies. Only declared UTF-8 files can enter the result. Live model clients run in separate Docker containers. The OpenHarness adapter registers its read, write, and edit tools with path restrictions.
 - SQLite records plans, reviews, attempt outcomes, tool events, outputs, and verification receipts. A process lock prevents two runners from resuming the same run. Interrupted attempts get new workspaces and completed checkpoints are reused.
 - Only the bundled, byte-checked demo runs executable outputs with host Python. Other verification runs use a credential-free container with networking disabled. The operator supplies all verifier commands and can provide private check scripts separately from the agents' inputs.
 
 ## Configure live providers
 
-The example requires Docker and an OmniRoute instance you administer. Build the local agent images and fetch the verifier image for the example task.
+Use a dedicated gateway with accounts that cannot incur paid overage. Enable free-only models upstream, remove paid connections, and restrict the gateway credential to the approved routes and accounts. `free_only: true`, `strict_pinning: true`, and each worker's `cost: "free"` are operator attestations. A catalog name, an advertised price of zero, or an API response alone cannot prove how a provider bills your account.
+
+1. Build the worker image and fetch the verifier image. Generated code and all verifier commands execute in a network-disabled Docker container with no provider credentials.
+2. Configure [OmniRoute](examples/live-providers.json) as the primary gateway. Use a provider-qualified route, disable emergency fallback (`OMNIROUTE_EMERGENCY_FALLBACK=false`), and constrain fallback and aliases with the gateway's key and route policy. The adapter uses the provider-scoped API and checks OmniRoute's dispatch headers rather than the response body alias. It rejects nonzero advertised or estimated cost. If the upstream provider alias differs from its ID, set `provider_alias` to the alias OmniRoute emits and, when needed, use `catalog_id` for the corresponding listing.
+3. To use [FreeLLMAPI](examples/free-alternative.json), add its gateway and worker pins or select it as the primary in a separate profile. Use available **unified model groups** with just the approved provider/model in each group. FreeLLMAPI's ungrouped pin can fall back outside the requested model, so the adapter refuses ungrouped routes before generation. It checks `X-Routed-Via` on every response. A second gateway remains outside the scheduler unless selected as primary or `cross_gateway_failover` is explicitly enabled.
+4. Set only the gateway keys required by your profile in the environment. Use `base_url` for the worker container and optional `catalog_url` for the host. For each exact worker, set capabilities, any known context limit, and optional rolling RPM/RPD ceilings. The pool groups matching upstream provider/model pairs across gateways and records availability, tool/JSON/code probes, quotas and failures. Run the probes before scheduling a live task.
+5. Prefer existing first-party CLI logins by setting `auth: "session"` for both supervisors. Claude Code and Codex receive only the task text and have their interactive tools disabled. They run in temporary directories outside the project. For an explicitly authorized API-key workflow, set `auth: "api_key"` with `image` and `key_env`, and build the corresponding `claude` or `codex` Docker target. Native execution requires `--allow-paid`, including subscription sessions. The login checks consume no model quota.
 
 ```sh
 docker build --target openharness -t research-swarm/openharness:local .
-docker build --target claude -t research-swarm/claude:local .
-docker build --target codex -t research-swarm/codex:local .
 docker pull python:3.12-slim
-```
-
-1. Deploy a dedicated OmniRoute instance with only free-tier or local connections. Disable paid overage at the provider account. Enable free-only model import where supported. Create explicit tool-capable model combos for the worker capabilities in [examples/providers.json](examples/providers.json) with free targets only. Set `OMNIROUTE_EMERGENCY_FALLBACK=false` on the gateway, disable any paid spillover, and restrict the swarm key to the configured routes and connections. The gateway administrator controls upstream billing and must keep those settings in place. [OmniRoute free tiers](https://github.com/cheaper-inference/OmniRoute/blob/99679d186522c4c4cc555731b9e4530f13a9b1b7/docs/getting-started/FREE-TIERS-GUIDE.md)
-2. Attach the gateway to a Docker network named `swarm-gateway` with the alias `omniroute`, or set `omniroute.network` and `omniroute.base_url` to match your deployment. Set `SWARM_OMNIROUTE_API_KEY` to the gateway key. The harness accepts only routes in `free_routes`, rejects automatic model aliases, and has no direct provider fallback for workers.
-3. Set the Claude Code and Codex model names to models available on your accounts. Supply `SWARM_CLAUDE_API_KEY` and `SWARM_CODEX_API_KEY` through the environment. The native supervisor clients may bill their accounts, so starting or resuming such runs requires `--allow-paid`. For a free-worker smoke run, remove the `supervisors` object from the example config and use `demo --config PATH` to retain the mock supervisors.
-
-```sh
-python3 -m research_swarm run examples/task.json --config examples/providers.json --allow-paid
+python3 -m research_swarm pool --config examples/live-providers.json --benchmark
+python3 -m research_swarm run examples/task.json --config examples/live-providers.json --allow-paid
 python3 -m research_swarm resume RUN_ID --allow-paid
 ```
+
+The older [combo profile](examples/providers.json) remains readable for legacy catalog inspection. Existing runs and replay remain available. Migrate to exact gateway pins for new live work.
+
+### Three-model coding trial
+
+Add at least three benchmarked, distinct model IDs with the `coding` capability to your provider config. Add a fourth to allow a separately pinned fallback. The trial runs independent run-length encoding implementations against 3,280 executable cases per solution, twice in clean workspaces. It records attempted and observed routing, including explicit fallback, and you can replay the published result without invoking any models.
+
+```sh
+python3 -m research_swarm experiment --config examples/live-providers.json --benchmark --allow-paid
+python3 -m research_swarm replay RUN_ID
+```
+
+To run the trial with free live workers and scripted supervisors, omit `supervisors` from a copy of the config and omit `--allow-paid`. The dashboard labels that run as mixed and each scripted supervisor as mock. Native CLI attempts record the requested CLI model; gateway attempts also record observed provider/model provenance.
 
 A task manifest has an `objective`, relative `outputs`, and `checks`. Supply optional `inputs` and `verification_inputs` as maps from relative paths to UTF-8 contents. Each check specifies an `id`, `kind`, and command `argv`. Optional fields include `timeout` in seconds, expected `stdout`, and JSON `metrics` with finite `min` or `max` bounds. Use `stable_stdout: false` for timing checks whose values may vary while staying within bounds. Check files and outputs are hashed, and each live run stores the local Docker image IDs used for execution and replay.
 
 ## Upstream revisions and licenses
 
-- OpenHarness `0.1.9` supplies `QueryEngine`, the OpenAI-compatible streaming client, and built-in file tools. The worker image pins the inspected revision. [Source and MIT license](https://github.com/HKUDS/OpenHarness/tree/6007fcc371541e3d37fc617965378b532e194698)
+- OpenHarness `0.1.9` supplies `QueryEngine`, the model-client protocol and built-in file tools. The worker image pins the inspected revision. [Source and MIT license](https://github.com/HKUDS/OpenHarness/tree/6007fcc371541e3d37fc617965378b532e194698)
 - OmniRoute `3.8.56` supplies the OpenAI-compatible `/v1/chat/completions` gateway, quota preflight, and combo fallback. The configured gateway runs separately. [Source and MIT license](https://github.com/cheaper-inference/OmniRoute/tree/99679d186522c4c4cc555731b9e4530f13a9b1b7)
+- FreeLLMAPI supplies the OpenAI-compatible model catalog and grouped model routing. [Source and MIT license](https://github.com/valorisa/FreeLLMAPI/tree/e7b74a563d4e8738e52dfabf8f9945cc8d15fcf5)
 - The supervisor adapters use the native headless interfaces. [Claude Code headless](https://code.claude.com/docs/en/headless) · [Codex non-interactive mode](https://learn.chatgpt.com/docs/non-interactive-mode)
 
-To test the real OpenHarness tool loop against a local mock gateway, install the pinned upstream into the test environment and run the optional integration test. It needs loopback networking.
+To test the real OpenHarness tool loop against a local mock gateway, install the pinned upstream into the test environment and run the optional integration test. These tests need loopback networking. The gateway trial uses synthetic server responses and executes only test-authored fixture code on the host. No external model account is used.
 
 ```sh
 .venv/bin/pip install 'https://github.com/HKUDS/OpenHarness/archive/6007fcc371541e3d37fc617965378b532e194698.tar.gz'
 .venv/bin/python -m unittest discover -s tests -p test_openharness.py -v
+.venv/bin/python -m unittest discover -s tests -p test_live_gateway.py -v
 ```
 
 To run the browser checks, install Playwright and Chromium in your test environment. Alternatively, set `SWARM_BROWSER_BINARY` to a Chromium-compatible browser executable.
