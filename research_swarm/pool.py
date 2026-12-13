@@ -152,6 +152,13 @@ class ModelPool:
 
                     probe = algorithm_trial.measured(self.store, worker, self.config["gateways"][name], records=measurements)
                     status = "ready" if algorithm_trial.ready(probe) else "benchmark-failed"
+                elif worker["capabilities"] == ["research"] and self.config["gateways"][name]["kind"] in ("managed", "aihorde"):
+                    from . import algorithm_trial
+
+                    structured = algorithm_trial.measured(self.store, worker, self.config["gateways"][name], records=measurements)
+                    if algorithm_trial.ready(structured):
+                        probe = structured
+                        status = "ready"
                 if full:
                     status = "cooldown"
             successes, attempts, last_unavailable = reliability.get(worker["id"], (0, 0, 0))

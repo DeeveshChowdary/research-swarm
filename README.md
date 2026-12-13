@@ -14,7 +14,7 @@ Demo mode uses mock supervisors and workers to generate a deterministic research
 
 For actual free API calls without an account, open **Model pool → Provider onboarding → Run hosted math trial**. The dashboard verifies anonymous routes on AI Horde, Kilo Gateway, OVHcloud AI Endpoints and Pollinations Classic. Each accepted answer is checked independently before publication. **Hosted free** also accepts custom text objectives once a document-capable route passes its probe. [Free provider checklist and setup](docs/provider-onboarding.md)
 
-For live runs, start the dashboard with `python3 -m research_swarm serve --config examples/live-providers.json --allow-paid`. In **Model pool**, choose **Check connections** and then **Benchmark free models**. The page distinguishes catalog reachability, CLI login status, and measured model readiness. Worker capabilities, priority, and enablement can be edited for future runs. Exact routes and authorization are set in the server configuration. Select **Live** and approve native supervisor execution for each submission or resume.
+For live runs on existing first-party CLI sessions, confirm paid credits, overages, and auto-reload are disabled on both accounts, then start the dashboard with `python3 -m research_swarm serve --config examples/live-providers.json --allow-subscription`. In **Model pool**, choose **Check connections** and then **Benchmark free models**. The page distinguishes catalog reachability, CLI login status, and measured model readiness. Select **Live** and confirm included-allowance usage for the run.
 
 Text objectives create three Markdown deliverables with checks for structure, objective preservation, and cross-references. Semantic review is handled by the supervisors. For project-specific code, math, or benchmark checks, use a custom task manifest through the CLI and follow its run in the dashboard.
 
@@ -61,14 +61,14 @@ Use a dedicated gateway with accounts that cannot incur paid overage. Enable fre
 2. Configure [OmniRoute](examples/live-providers.json) as the primary gateway. Use a provider-qualified route, disable emergency fallback (`OMNIROUTE_EMERGENCY_FALLBACK=false`), and constrain fallback and aliases with the gateway's key and route policy. The adapter uses the provider-scoped API and checks OmniRoute's dispatch headers rather than the response body alias. It rejects nonzero advertised or estimated cost. If the upstream provider alias differs from its ID, set `provider_alias` to the alias OmniRoute emits and, when needed, use `catalog_id` for the corresponding listing.
 3. To use [FreeLLMAPI](examples/free-alternative.json), add its gateway and worker pins or select it as the primary in a separate profile. Use available **unified model groups** with just the approved provider/model in each group and set `single_provider_groups: true`. FreeLLMAPI's ungrouped pin can fall back outside the requested model, so the adapter refuses ungrouped routes before generation. It checks `X-Routed-Via` on every response. A second gateway remains outside the scheduler unless selected as primary or `cross_gateway_failover` is explicitly enabled.
 4. Set only the gateway keys required by your profile in the environment. Use `base_url` for the worker container and optional `catalog_url` for the host. For each exact worker, set capabilities, any known context limit, and optional rolling RPM/RPD ceilings. The pool groups matching upstream provider/model pairs across gateways and records availability, tool/JSON/code probes, quotas and failures. Run the probes before scheduling a live task.
-5. Prefer existing first-party CLI logins by setting `auth: "session"` for both supervisors. Claude Code and Codex receive only the task text and have their interactive tools disabled. They run in temporary directories outside the project. For an explicitly authorized API-key workflow, set `auth: "api_key"` with `image` and `key_env`, and build the corresponding `claude` or `codex` Docker target. Native execution requires `--allow-paid`, including subscription sessions. The login checks consume no model quota.
+5. Use `auth: "session"` and `--allow-subscription` for included first-party CLI allowance. This mode rejects API-key supervisors and rechecks the first-party login before each call. Account-side usage credits, overages, and auto-reload must be disabled by the account owner first. The CLI login checks cannot inspect those settings and consume no model quota. Use the separate `--allow-paid` policy only for explicitly authorized metered execution. [Claude Code plan usage](https://support.claude.com/en/articles/11145838-use-claude-code-with-your-pro-max-or-ultra-plan) · [ChatGPT credits and auto-reload](https://help.openai.com/en/articles/12642688-using-credits-for-flexible-usage-in-chatgpt-personal-plans)
 
 ```sh
 docker build --target openharness -t research-swarm/openharness:local .
 docker pull python:3.12-slim
 python3 -m research_swarm pool --config examples/live-providers.json --benchmark
-python3 -m research_swarm run examples/task.json --config examples/live-providers.json --allow-paid
-python3 -m research_swarm resume RUN_ID --allow-paid
+python3 -m research_swarm run examples/task.json --config examples/live-providers.json --allow-subscription
+python3 -m research_swarm resume RUN_ID --allow-subscription
 ```
 
 The older [combo profile](examples/providers.json) remains readable for legacy catalog inspection. Existing runs and replay remain available. Migrate to exact gateway pins for new live work.
@@ -78,11 +78,11 @@ The older [combo profile](examples/providers.json) remains readable for legacy c
 Add at least three benchmarked, distinct model IDs with the `coding` capability to your provider config. Add a fourth to allow a separately pinned fallback. The trial runs independent run-length encoding implementations against 3,280 executable cases per solution, twice in clean workspaces. It records attempted and observed routing, including explicit fallback, and you can replay the published result without invoking any models.
 
 ```sh
-python3 -m research_swarm experiment --config examples/live-providers.json --benchmark --allow-paid
+python3 -m research_swarm experiment --config examples/live-providers.json --benchmark --allow-subscription
 python3 -m research_swarm replay RUN_ID
 ```
 
-To run the trial with free live workers and scripted supervisors, omit `supervisors` from a copy of the config and omit `--allow-paid`. The dashboard labels that run as mixed and each scripted supervisor as mock. Native CLI attempts record the requested CLI model; gateway attempts also record observed provider/model provenance.
+To run the trial with free live workers and scripted supervisors, omit `supervisors` from a copy of the config and start without a native authorization flag. The dashboard labels that run as mixed and each scripted supervisor as mock. Native CLI attempts record the requested CLI model. Gateway attempts also record observed provider and model provenance.
 
 A task manifest has an `objective`, relative `outputs`, and `checks`. Supply optional `inputs` and `verification_inputs` as maps from relative paths to UTF-8 contents. Each check specifies an `id`, `kind`, and command `argv`. Optional fields include `timeout` in seconds, expected `stdout`, and JSON `metrics` with finite `min` or `max` bounds. Use `stable_stdout: false` for timing checks whose values may vary while staying within bounds. Check files and outputs are hashed, and each live run stores the local Docker image IDs used for execution and replay.
 

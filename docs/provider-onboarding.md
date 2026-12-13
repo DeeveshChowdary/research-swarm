@@ -15,7 +15,9 @@ Eligibility is capability-specific. An arithmetic pass admits the route to the p
 
 ## Account checklist
 
-Create the key in the provider's own console and paste it into the matching dashboard card. Choose a dedicated free account or project with paid overages disabled. The dashboard keeps keys in process memory, never displays them, and starts a catalog and completion check after connection. Adapters are tested with local fixtures. Live account verification happens after a valid key is supplied.
+Create the key in the provider's own console and paste it into the matching dashboard card. Choose a dedicated free account or project with paid overages disabled. On macOS, the dashboard saves keys in the login Keychain for the current state directory, restores them on restart, and rechecks available models. Disconnect deletes the corresponding saved entry. Other platforms keep dashboard-entered keys in the current session. The status API returns connection metadata only. [Apple Keychain Services](https://developer.apple.com/documentation/technotes/tn3137-on-mac-keychains)
+
+Keys held only by an older dashboard process may need to be reconnected once in **Model pool → Provider onboarding**. If the previous process is unresponsive or has exited, the updated dashboard cannot recover its in-memory keys. Reconnecting saves them for future restarts.
 
 | Provider | Key to create | Free allowance and billing |
 | --- | --- | --- |

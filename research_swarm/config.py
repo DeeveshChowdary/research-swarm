@@ -22,6 +22,14 @@ def _key_name(value: str) -> None:
     require(bool(re.fullmatch(r"[A-Z_][A-Z0-9_]*", string(value, "key environment variable"))), "Invalid key environment variable")
 
 
+def require_supervisor_authorization(supervisors, *, allow_paid=False, allow_subscription=False):
+    if allow_subscription:
+        require(all(agent["auth"] == "session" for agent in supervisors.values()),
+                "Included subscription allowance only permits authenticated first-party CLI sessions")
+    else:
+        require(not supervisors or allow_paid, "Native supervisors require explicit authorization using --allow-subscription or --allow-paid")
+
+
 def _gateways(raw: dict) -> dict:
     require(isinstance(raw, dict), "gateways must be an object")
     result = {}
@@ -67,7 +75,7 @@ def _gateways(raw: dict) -> dict:
     return result
 
 
-def load_config(raw: dict, *, fixture: bool, allow_paid: bool) -> dict:
+def load_config(raw: dict, *, fixture: bool, allow_paid: bool, allow_subscription: bool = False) -> dict:
     object_fields(
         raw, set(), {"workers", "supervisors", "primary", "parallelism", "omniroute", "verifier_image",
                      "supervisor_network", "gateways", "primary_gateway", "cross_gateway_failover", "inference_mode"},
@@ -77,7 +85,6 @@ def load_config(raw: dict, *, fixture: bool, allow_paid: bool) -> dict:
     object_fields(supplied_supervisors, set(), set(SUPERVISORS), "supervisors")
     supervisors = {}
     require(fixture or set(supplied_supervisors) == set(SUPERVISORS), "Configure Claude Code and Codex for custom tasks")
-    require(not supplied_supervisors or allow_paid, "Native supervisors may incur charges. Use --allow-paid to opt in.")
     for label, agent in supplied_supervisors.items():
         object_fields(agent, {"model"}, {"auth", "image", "key_env"}, f"{label} supervisor")
         auth = agent.get("auth", "api_key" if "key_env" in agent else "session")
@@ -89,6 +96,7 @@ def load_config(raw: dict, *, fixture: bool, allow_paid: bool) -> dict:
         else:
             require("image" not in agent and "key_env" not in agent, "CLI session auth uses the installed CLI")
         supervisors[label] = {**agent, "auth": auth}
+    require_supervisor_authorization(supervisors, allow_paid=allow_paid, allow_subscription=allow_subscription)
     primary = raw.get("primary", "claude")
     require(primary in SUPERVISORS, "primary must be claude or codex")
     parallelism = bounded_int(raw.get("parallelism", 3), 1, 100, "parallelism")
@@ -138,7 +146,7 @@ def load_config(raw: dict, *, fixture: bool, allow_paid: bool) -> dict:
             if kind == "omniroute":
                 require(route == f"{provider}/{worker['model']}", "OmniRoute expects a provider-qualified model ID")
             if kind == "aihorde":
-                require(fixture and provider == "aihorde" and route == worker["model"] and caps in (["math"], ["coding"])
+                require(fixture and provider == "aihorde" and route == worker["model"] and caps in (["math"], ["coding"], ["research"])
                         and worker.get("provider_concurrency", 1) == 1, "AI Horde supports the public fixed math trial")
             if kind == "managed":
                 from .managed import CAPABILITIES, worker_for

@@ -7,9 +7,9 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
-from . import algorithm_trial, experiment, remote_trial
+from . import algorithm_trial, discovery, experiment, remote_trial
 from .agents import Agents
-from .config import capabilities, load_config
+from .config import capabilities, load_config, require_supervisor_authorization
 from .gateways import identity
 from .inference import require_remote_config
 from .model import SUPERVISORS, SwarmError, Unavailable, canonical, digest, require, validate_plan, validate_review, validate_spec
@@ -75,13 +75,20 @@ class Orchestrator:
         self.docker = docker or Docker()
         self.demo_delay = demo_delay
 
-    def start(self, spec: dict, raw_config: dict, *, fixture: bool = False, allow_paid: bool = False) -> str:
+    def start(self, spec: dict, raw_config: dict, *, fixture: bool = False, allow_paid: bool = False,
+              allow_subscription: bool = False, public_discovery: bool = False) -> str:
         spec = validate_spec(spec)
-        config = load_config(raw_config, fixture=fixture, allow_paid=allow_paid)
+        config = load_config(raw_config, fixture=fixture, allow_paid=allow_paid, allow_subscription=allow_subscription)
         config["verification_protocol"] = 1
+        if config["supervisors"]:
+            config["supervisor_usage"] = "included_subscription" if allow_subscription else "paid_authorized"
+        if public_discovery:
+            require(discovery.matches(spec) and fixture and not spec["checks"] and not config["supervisors"],
+                    "Anonymous discovery is restricted to the bundled public literature workflow")
+            config["public_discovery"] = True
         require(not config["omniroute"], "Legacy OmniRoute combos are not safe for exact attribution. Migrate to gateways.")
         if any(gateway["kind"] == "aihorde" for gateway in config["gateways"].values()):
-            require((remote_trial.matches(spec) or algorithm_trial.matches(spec))
+            require((remote_trial.matches(spec) or algorithm_trial.matches(spec) or public_discovery)
                     and not config["supervisors"] and not spec["checks"],
                     "Anonymous AI Horde is reserved for the fixed public data trial")
         for agent in config["supervisors"].values():
@@ -97,14 +104,17 @@ class Orchestrator:
         self.store.add_run(run, spec, config, fixture)
         return run
 
-    def resume(self, run: str, *, allow_paid: bool = False) -> None:
+    def resume(self, run: str, *, allow_paid: bool = False, allow_subscription: bool = False) -> None:
         with self.store.lock(run) as root:
             record = self.store.run(run)
             if record["status"] == "succeeded":
                 return
             config = record["config"]
             require_remote_config(config)
-            require(not config["supervisors"] or allow_paid, "Use --allow-paid to resume native supervisors")
+            if config.get("supervisor_usage") == "included_subscription":
+                require(allow_subscription and not allow_paid, "Resume this run using the included subscription policy")
+            require_supervisor_authorization(config["supervisors"], allow_paid=allow_paid,
+                                             allow_subscription=allow_subscription)
             require(not config.get("omniroute"), "Legacy OmniRoute combos cannot be resumed with strict attribution")
             self.store.recover(run)
             self.store.set_status(run, "running")

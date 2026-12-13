@@ -1,4 +1,146 @@
 {
+  "blocker_retest": {
+    "adversarial_false_acceptances": 0,
+    "automated_tests_passed": 111,
+    "decision": "NO-GO",
+    "discovery": {
+      "attempts": [
+        {
+          "error": "Gateway request timed out",
+          "identity": {
+            "gateway": "kilo-gateway",
+            "model": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+            "provider": "kilo-gateway",
+            "route": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"
+          },
+          "number": 1,
+          "status": "unavailable",
+          "task": "propose-cache"
+        },
+        {
+          "error": null,
+          "identity": {
+            "gateway": "aihorde",
+            "model": "Qwen/Qwen4-35B-A3B",
+            "provider": "aihorde",
+            "route": "Qwen/Qwen4-35B-A3B"
+          },
+          "number": 2,
+          "status": "passed",
+          "task": "propose-cache"
+        },
+        {
+          "error": null,
+          "identity": {
+            "gateway": "aihorde",
+            "model": "Qwen/Qwen3.8-Flash-Next",
+            "provider": "aihorde",
+            "route": "Qwen/Qwen3.8-Flash-Next"
+          },
+          "number": 1,
+          "status": "passed",
+          "task": "propose-decoding"
+        },
+        {
+          "error": null,
+          "identity": {
+            "gateway": "aihorde",
+            "model": "Qwen/Qwen3.8-Flash-Next",
+            "provider": "aihorde",
+            "route": "Qwen/Qwen3.8-Flash-Next"
+          },
+          "number": 1,
+          "status": "passed",
+          "task": "review-cache"
+        },
+        {
+          "error": "Completion ran out of tokens. Use shorter fields and return only the JSON.",
+          "identity": {
+            "gateway": "kilo-gateway",
+            "model": "nvidia/nemotron-3.5-lightning:free",
+            "provider": "kilo-gateway",
+            "route": "nvidia/nemotron-3.5-lightning:free"
+          },
+          "number": 1,
+          "status": "failed",
+          "task": "review-decoding"
+        },
+        {
+          "error": "Gateway request timed out",
+          "identity": {
+            "gateway": "kilo-gateway",
+            "model": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+            "provider": "kilo-gateway",
+            "route": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"
+          },
+          "number": 2,
+          "status": "unavailable",
+          "task": "review-decoding"
+        },
+        {
+          "error": null,
+          "identity": {
+            "gateway": "aihorde",
+            "model": "Qwen/Qwen4-35B-A3B",
+            "provider": "aihorde",
+            "route": "Qwen/Qwen4-35B-A3B"
+          },
+          "number": 3,
+          "status": "passed",
+          "task": "review-decoding"
+        }
+      ],
+      "literature": {
+        "publication_searches": 6,
+        "unique_records": 28
+      },
+      "metrics": {
+        "calls": 7,
+        "elapsed_seconds": 132.92,
+        "failed_calls": 2,
+        "models": [
+          "Qwen/Qwen3.8-Flash-Next",
+          "Qwen/Qwen4-35B-A3B",
+          "nvidia/nemotron-3.5-lightning:free"
+        ],
+        "peak_verified_api_concurrency": 2,
+        "providers": [
+          "aihorde",
+          "kilo-gateway"
+        ],
+        "reported_tokens": 7729,
+        "retries": 3
+      },
+      "published_report_sha256": "9b7b03269d350ca822833829db808fe19c8d7ce8e77f40eeb1f8b171732e3374",
+      "replay_sha256": "58a7c15c0eb5e9118500338b89b2217735708766430f30a7ce614d9cad026a87",
+      "run_id": "30a698e3b6104747",
+      "scientific_verification": {
+        "assurance": "recomputed",
+        "counterexamples": 0,
+        "id": "30a698e3b6104747-verify0",
+        "phase": "verify0",
+        "scope": "declared-contracts",
+        "sha256": "0e3466d56d799672ae986388e903926fbf47ae833aab6b5fff1365779caaaab0",
+        "status": "verified",
+        "tests_failed": 0,
+        "tests_passed": 16
+      },
+      "source_link_audit": {
+        "arxiv_preprints": 4,
+        "crossref_proceedings": 8,
+        "matches": 12
+      },
+      "status": "succeeded"
+    },
+    "keychain_restart_with_synthetic_key": "passed",
+    "native_cli_login": {
+      "claude": true,
+      "codex": true
+    },
+    "native_inference": "authorization pending",
+    "old_dashboard_credential_migration": "unavailable through the stalled process API",
+    "recovered_mock_run": "090b4e6a6ac44028"
+  },
   "capacity": {
     "final_coding": {
       "available_worker_slots": 2,

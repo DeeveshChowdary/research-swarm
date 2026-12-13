@@ -7,6 +7,7 @@ import re
 import threading
 import urllib.error
 import urllib.request
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -16,9 +17,9 @@ from urllib.parse import parse_qs, urlsplit
 
 from . import algorithm_trial, demo, discovery, managed, objectives, provider_pool, remote_trial
 from .config import load_config
-from .gateways import credential_version, gateway_token, set_gateway_token
+from .gateways import credential_version, gateway_token, managed_session_credentials, set_gateway_token
 from .inference import MODE
-from .model import SUPERVISORS, SwarmError, artifact_path, canonical, object_fields, require, string
+from .model import SUPERVISORS, SwarmError, artifact_path, canonical, digest, object_fields, require, string
 from .orchestrator import Orchestrator
 from .pool import ModelPool
 from .runtime import capture_files, worker_capacity
@@ -87,7 +88,7 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 class Dashboard:
     def __init__(
         self, root: Path, config: dict | None = None, *, allow_paid: bool = False,
-        catalog_url: str | None = None, demo_delay: float = 0.9,
+        catalog_url: str | None = None, demo_delay: float = 0.9, secrets=None, allow_subscription: bool = False,
     ):
         if config is not None:
             load_config(config, fixture=not config.get("supervisors"), allow_paid=True)
@@ -105,6 +106,7 @@ class Dashboard:
         self._store_anchor = Store(root)
         self.config = config
         self.allow_paid = allow_paid
+        self.allow_subscription = allow_subscription
         self.catalog_url = catalog_url
         self.demo_delay = demo_delay
         self.operations: dict[str, str] = {}
@@ -118,6 +120,52 @@ class Dashboard:
             name: managed.settings(name) for name, policy in managed.SERVICES.items() if policy.get("anonymous")
         }}
         self.scanning = set()
+        self.secrets = secrets
+        self.secret_store_error = None
+        if self.secrets:
+            self._restore_credentials()
+
+    @staticmethod
+    def _gateway_secret(settings):
+        return "gateway-" + digest([settings["kind"], settings["base_url"], settings.get("catalog_url"), settings["key_env"]])
+
+    def _restore_credentials(self):
+        available = {url: (token, version) for url, token, version in managed_session_credentials()}
+        try:
+            for name, policy in managed.SERVICES.items():
+                if policy.get("anonymous"):
+                    continue
+                item = self.secrets.get(name)
+                if item is None:
+                    base = policy["url"]
+                    for url, (token, version) in available.items():
+                        match = re.fullmatch(re.escape(base).replace(r"\{account\}", r"([a-f0-9]{32})"), url)
+                        if match:
+                            item = {"account": match.group(1) if match.lastindex else "", "token": token, "version": version}
+                            self.secrets.put(name, item)
+                            break
+                if item is not None:
+                    setup = managed.settings(name, item["account"])
+                    set_gateway_token(setup, item["token"], item["version"])
+                    self.managed[name] = setup
+            for setup in (self.config or {}).get("gateways", {}).values():
+                if "key_env" not in setup:
+                    continue
+                name = self._gateway_secret(setup)
+                item = self.secrets.get(name)
+                if item is None and (version := credential_version(setup)):
+                    item = {"token": gateway_token(setup), "version": version}
+                    self.secrets.put(name, item)
+                if item is not None:
+                    set_gateway_token(setup, item["token"], item["version"])
+        except (SwarmError, KeyError, TypeError):
+            self.secret_store_error = "Keychain access failed. Unlock the login Keychain and restart the dashboard."
+
+    def _save_secret(self, name, token, **metadata):
+        version = uuid.uuid4().hex if token else None
+        if self.secrets:
+            self.secrets.put(name, {"version": version, "token": token, **metadata} if token else None)
+        return version
 
     def close(self) -> None:
         try:
@@ -164,6 +212,9 @@ class Dashboard:
             "gateways": {name: {"kind": row["kind"], "credential_present": bool(gateway_token(row))}
                          for name, row in settings.items()},
             "connected_keys": [name for name, setup in configured.items() if credential_version(setup)],
+            "credential_storage": ("unavailable" if self.secret_store_error else
+                                   "keychain" if self.secrets else "session"),
+            "credential_storage_error": self.secret_store_error,
         }
 
     def save_provider_key(self, store: Store, body: dict) -> dict:
@@ -181,14 +232,17 @@ class Dashboard:
             if token:
                 require(body.get("confirm_free") is True, "Confirm the key belongs to an account without paid usage")
                 setup = managed.settings(name, account)
+                version = self._save_secret(name, token, account=account)
                 if old:
                     set_gateway_token(old, None)
-                set_gateway_token(setup, token)
+                set_gateway_token(setup, token, version)
                 self.managed[name] = setup
                 self._queue_scan(name, setup)
-            elif old:
-                set_gateway_token(old, None)
-                self.managed.pop(name)
+            else:
+                self._save_secret(name, None)
+                if old:
+                    set_gateway_token(old, None)
+                    self.managed.pop(name)
         return self.onboarding(store)
 
     def _managed_configuration(self, store, *, public=False, limit=10):
@@ -203,7 +257,9 @@ class Dashboard:
         require(isinstance(name, str) and name in settings, "No such configured gateway")
         require(isinstance(token, str) and len(token) <= 4096 and all(33 <= ord(char) <= 126 for char in token),
                 "Gateway credential must be a token with no whitespace")
-        set_gateway_token(settings[name], token or None)
+        with self.lock:
+            version = self._save_secret(self._gateway_secret(settings[name]), token or None)
+            set_gateway_token(settings[name], token or None, version)
         catalog = store.setting("gateway_catalog") or {}
         catalog.pop(name, None)
         store.save_setting("gateway_catalog", catalog)
@@ -304,9 +360,7 @@ class Dashboard:
     def _prepare_discovery(self, settings):
         try:
             with closing(Store(self.root)) as store:
-                corpus = discovery.retrieve()
-                config, lanes = provider_pool.discovery_configuration(store, settings)
-                run = Orchestrator(store).start(discovery.spec(corpus, lanes), config, fixture=True)
+                run = discovery.start(store, settings)
             self._queue(run, "execute")
             outcome = {"state": "queued", "id": run}
         except (SwarmError, OSError, ValueError) as exc:
@@ -326,14 +380,14 @@ class Dashboard:
         with self.lock:
             return self.operations.get(run)
 
-    def _queue(self, run: str, action: str, *, paced: bool = False, cost: bool = False) -> None:
+    def _queue(self, run: str, action: str, *, paced: bool = False, cost: bool = False, subscription: bool = False) -> None:
         with self.lock:
             if run in self.operations:
                 raise APIError(409, "This run already has an operation in progress")
             self.operations[run] = action
-            self.pool.submit(self._perform, run, action, paced, cost)
+            self.pool.submit(self._perform, run, action, paced, cost, subscription)
 
-    def _perform(self, run: str, action: str, paced: bool, cost: bool) -> None:
+    def _perform(self, run: str, action: str, paced: bool, cost: bool, subscription: bool) -> None:
         try:
             with closing(Store(self.root)) as store:
                 swarm = Orchestrator(store, demo_delay=self.demo_delay if paced else 0)
@@ -341,7 +395,7 @@ class Dashboard:
                     if action == "replay":
                         swarm.replay(run)
                     else:
-                        swarm.resume(run, allow_paid=cost)
+                        swarm.resume(run, allow_paid=cost, allow_subscription=subscription)
                 except (SwarmError, ValueError, OSError) as exc:
                     store.event(run, "operation_failed", {"action": action, "error": str(exc)[:1000]})
         except Exception:
@@ -351,12 +405,13 @@ class Dashboard:
                 self.operations.pop(run, None)
 
     def submit(self, store: Store, body: dict) -> dict:
-        object_fields(body, {"objective", "mode"}, {"approve_cost", "workers"}, "submission")
+        object_fields(body, {"objective", "mode"}, {"approve_cost", "approve_subscription", "workers"}, "submission")
         objective = string(body["objective"], "objective").strip()
         require(len(objective) <= 3000, "Objective exceeds 3,000 characters")
         mode = body["mode"]
         require(mode in ("demo", "hosted", "live"), "Choose demo, hosted or live mode")
         native = mode == "live"
+        paid, subscription = False, False
         config = ({"workers": objectives.WORKERS} if mode == "demo" else
                   self._hosted_configuration(store) if mode == "hosted" else self._live_config(store))
         if "workers" in body:
@@ -364,19 +419,25 @@ class Dashboard:
             require(type(limit) is int and limit in remote_trial.LIMITS, "Choose 10, 25, 50 or 100 workers")
             config = {**config, "parallelism": limit}
         if native:
-            require(self.allow_paid and body.get("approve_cost") is True,
-                    "Live supervisors require server-side --allow-paid and explicit cost approval")
+            paid, subscription = self._native_authorization(body)
             require(self._ready(store, config), "Check the native logins and benchmark the pinned free workers first")
         if mode == "hosted":
             config = {**config, "supervisors": {}}
             require(self._has_objective_workers(config["workers"]),
                     "Benchmark a pinned free worker for each objective capability first")
-        run = Orchestrator(store).start(objectives.spec(objective), config, fixture=not native, allow_paid=native)
-        self._queue(run, "execute", paced=mode == "demo", cost=native)
+        run = Orchestrator(store).start(objectives.spec(objective), config, fixture=not native, allow_paid=paid,
+                                        allow_subscription=subscription)
+        self._queue(run, "execute", paced=mode == "demo", cost=paid, subscription=subscription)
         return {"id": run}
 
+    def _native_authorization(self, body):
+        subscription = self.allow_subscription and body.get("approve_subscription") is True
+        paid = self.allow_paid and body.get("approve_cost") is True
+        require(subscription or paid, "Native supervisors require explicit subscription or cost approval")
+        return paid, subscription
+
     def action(self, store: Store, record: dict, action: str, body: dict) -> dict:
-        object_fields(body, set(), {"approve_cost"} if action == "resume" else set(), "operation")
+        object_fields(body, set(), {"approve_cost", "approve_subscription"} if action == "resume" else set(), "operation")
         run = record["id"]
         active = self._operation(run) or store.is_active(run)
         if active:
@@ -389,9 +450,8 @@ class Dashboard:
             require(store.execution_source(run, record["config"]) != "historical_local",
                     "The remote-only policy prevents resuming historical local runs")
             native = bool(record["config"]["supervisors"])
-            require(not native or (self.allow_paid and body.get("approve_cost") is True),
-                    "Resuming native supervisors requires server-side --allow-paid and explicit cost approval")
-            self._queue(run, action, paced=run_mode(record["config"]) == "demo", cost=native)
+            paid, subscription = self._native_authorization(body) if native else (False, False)
+            self._queue(run, action, paced=run_mode(record["config"]) == "demo", cost=paid, subscription=subscription)
         return {"id": run, "operation": action}
 
     def summary(self, store: Store, record: dict) -> dict:
@@ -406,6 +466,7 @@ class Dashboard:
         return {
             "id": record["id"], "objective": record["spec"]["objective"], "created": record["created"],
             "status": status, "mode": mode, "execution": execution, "operation": operation,
+            "supervisor_usage": record["config"].get("supervisor_usage"),
             "scientific_verification": evidence,
             "verified": bool(receipt and receipt["passed"] and (not evidence or evidence["status"] == "verified")),
             "inference_mode": "historical_local" if execution == "historical_local" else MODE,
@@ -534,9 +595,11 @@ class Dashboard:
                 "configured": bool(gateway), "credential_ready": bool(gateway and os.environ.get(gateway["key_env"])),
                 "routes": sorted(gateway["free_routes"]) if gateway else [],
             },
-            "live_configured": bool(self.config), "live_ready": self._ready(store, config) and self.allow_paid,
+            "live_configured": bool(self.config),
+            "live_ready": self._ready(store, config) and (self.allow_paid or (
+                self.allow_subscription and all(row["auth"] == "session" for row in provided))),
             "hosted_ready": self._has_objective_workers(self._hosted_configuration(store)["workers"]),
-            "paid_opt_in": self.allow_paid, "exact_pool": exact,
+            "paid_opt_in": self.allow_paid, "subscription_opt_in": self.allow_subscription, "exact_pool": exact,
             "legacy": bool(gateway), "inference_mode": MODE,
         }
 

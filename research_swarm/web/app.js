@@ -174,6 +174,7 @@ function renderDetail(force = false) {
     node("div", {class: "row"}, badge(run.execution === "mock" ? "demo" : run.execution || "unverified",
       run.execution === "mock" ? "Demo · Mock agents" : undefined), run.mode === "mixed" ? badge("mixed") : null,
       badge(run.status, undefined, true), badge("neutral", run.inference_mode),
+      run.supervisor_usage === "included_subscription" ? badge("neutral", "Included supervisor allowance") : null,
       node("span", {class: "mono subtle run-id"}, run.id)),
     node("div", {class: "run-heading"}, node("h2", {}, run.objective), resume),
     stageRail(run));
@@ -635,8 +636,9 @@ function onboardingSection() {
       data.discovery_experiment.error ? notice(data.discovery_experiment.error, "error") : null) : null,
     node("div", {class: "provider-grid"}, data.providers.filter((row) => row.action === "keyless").map(providerRow)),
     heading("Accounts and API keys"),
-    node("p", {}, "Provider keys stay in this dashboard process until restart. Connecting checks the account, benchmarks " +
-      "eligible routes, and adds passing models to the swarm."),
+    node("p", {}, data.credential_storage === "keychain" ? "Provider keys are saved in the macOS login Keychain." :
+      "Provider keys are kept in this dashboard session."),
+    data.credential_storage_error ? notice(data.credential_storage_error, "error") : null,
     node("div", {class: "provider-grid"}, accountRows.map(providerRow)),
     Object.keys(data.gateways).length ? heading("Existing gateway tokens") : null,
     Object.entries(data.gateways).map(([name, gateway]) => node("form",
@@ -654,6 +656,9 @@ function updateForm() {
   const mode = $("objective-form").elements.mode.value;
   const live = mode === "live";
   $("cost-label").hidden = !live;
+  $("approval-text").textContent = store.pool?.subscription_opt_in ?
+    "Use included subscription allowance. I confirm paid credits, overages and auto-reload are disabled." :
+    "I approve potential supervisor charges for this run.";
   $("start-run").disabled = store.started || live && !$("approve-cost").checked;
   $("start-run").textContent = store.started ? "Starting…" : "▷ Start " + mode + " run";
   $("mode-note").textContent = {
@@ -757,7 +762,9 @@ function renderPool(message = "", kind = "") {
   const pool = store.pool;
   if (!pool || store.page !== "pool") return;
   const agents = node("section", {class: "panel pool-section"}, heading("Native supervisors"),
-    node("p", {}, "These are real integrations. Starting a native run requires cost approval."),
+    node("p", {}, pool.subscription_opt_in ?
+      "Native supervisors use the included allowance after account confirmation." :
+      "Starting a native run requires an explicit supervisor usage policy."),
     node("div", {class: "provider-grid"}, pool.supervisors.map((agent) =>
       node("article", {class: "provider-card"}, node("strong", {}, agent.name),
         node("div", {class: "row"}, badge("native"), providerStatus(agent)),
@@ -863,12 +870,16 @@ async function runAction(action) {
   const run = store.run;
   if (!run || store.saving) return;
   const native = action === "resume" && run.agents.some((agent) => agent.kind === "native");
-  if (native && !window.confirm("Resume this run using native supervisors that may incur charges?")) return;
+  const subscription = store.pool?.subscription_opt_in;
+  if (native && !window.confirm(subscription ?
+    "Use included subscription allowance with paid credits, overages and auto-reload disabled?" :
+    "Resume this run using native supervisors that may incur charges?")) return;
   store.saving = true;
   fail($("page-error"));
   renderDetail();
   try {
-    await api("/runs/" + run.id + "/" + action, "POST", native ? {approve_cost: true} : {});
+    await api("/runs/" + run.id + "/" + action, "POST",
+      native ? {[subscription ? "approve_subscription" : "approve_cost"]: true} : {});
     if (store.id === run.id) store.run = {...run, operation: action};
     announce(action === "replay" ? "Replaying verification" : "Run resumed");
   } catch (error) {
@@ -893,7 +904,8 @@ $("objective-form").addEventListener("submit", async (event) => {
   fail($("form-error"));
   updateForm();
   try {
-    const {id} = await api("/runs", "POST", {objective, mode, approve_cost: $("approve-cost").checked,
+    const approval = store.pool?.subscription_opt_in ? "approve_subscription" : "approve_cost";
+    const {id} = await api("/runs", "POST", {objective, mode, [approval]: $("approve-cost").checked,
       workers: Number(event.currentTarget.elements.workers.value)});
     $("objective").value = "";
     $("approve-cost").checked = false;

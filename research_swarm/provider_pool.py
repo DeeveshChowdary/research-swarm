@@ -66,6 +66,7 @@ def configuration(store, settings, *, public=False, limit=10):
 def canonical_model(model):
     plain = model.removeprefix("koboldcpp/").removesuffix(":free")
     aliases = {"openai/gpt-oss-20b": "gpt-oss-20b", "openai/gpt-oss-120b": "gpt-oss-120b",
+               "qwen/qwen4-35b-a3b": "qwen4-35b-a3b",
                "meta-llama-3_3-70b-instruct": "llama-3.3-70b-instruct",
                "meta-llama/llama-3.3-70b-instruct": "llama-3.3-70b-instruct",
                "llama-3.3-70b-versatile": "llama-3.3-70b-instruct"}
@@ -76,18 +77,22 @@ def discovery_configuration(store, settings):
     raw = configuration(store, settings, limit=10)
     groups = {}
     models = set()
-    for worker in raw["workers"]:
+    structured = [{**worker, "capabilities": ["research"]}
+                  for _, _, workers in algorithm_candidates(store, settings, eligible=True) for worker in workers]
+    reliability = store.reliability()
+    general = sorted(raw["workers"], key=lambda worker: reliability.get(worker["id"], (0, 0, 0))[1]
+                     - reliability.get(worker["id"], (0, 0, 0))[0])
+    for worker in structured + general:
         model = canonical_model(worker["model"])
         if "research" in worker["capabilities"] and model not in models and store.available_model_slots(worker):
             groups.setdefault(worker["provider"], []).append(worker)
             models.add(model)
-    if len(groups) == 1:
-        # A single provider can still supply two independent model identities,
-        # within its shared quota and concurrency limits.
-        groups = {worker["id"]: [worker] for group in groups.values() for worker in group}
     buckets = [[], []]
-    for i, group in enumerate(groups.values()):
-        buckets[i % 2].extend(group)
+    grouped = list(groups.values())
+    for index in range(max(map(len, grouped), default=0)):
+        for offset, group in enumerate(grouped):
+            if index < len(group):
+                buckets[(index + offset) % 2].append(group[index])
     selected = buckets[0] + buckets[1]
     raw["workers"] = selected
     raw["gateways"] = {worker["gateway"]: settings[worker["gateway"]] for worker in selected}

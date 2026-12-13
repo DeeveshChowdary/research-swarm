@@ -53,6 +53,9 @@ def main(argv: list[str] | None = None) -> int:
     algorithm.add_argument("--workers", type=int, choices=remote_trial.LIMITS, default=10)
     recorded = commands.add_parser("algorithm-evidence", help="Reverify attributable solutions from settled coding trials")
     recorded.add_argument("runs", nargs="+")
+    for command in (fixture, run, resume, serve, trial):
+        command.add_argument("--allow-subscription", action="store_true",
+                             help="Use included first-party CLI allowance. Confirm paid credits, overages and auto-reload are disabled.")
     commands.add_parser("discovery-trial", help="Retrieve literature and run the bounded research discovery acceptance")
     discovery_report = commands.add_parser("discovery-report", help="Render the cited report from a verified discovery run")
     discovery_report.add_argument("run_id")
@@ -61,16 +64,21 @@ def main(argv: list[str] | None = None) -> int:
 
     add_verify_parser(commands)
     args = parser.parse_args(argv)
+    if getattr(args, "allow_subscription", False) and args.allow_paid:
+        parser.error("Choose either --allow-subscription or --allow-paid")
     store = None
     try:
         if args.command == "verify":
             return run_verify(args, args.state_dir)
         if args.command == "serve":
             from .dashboard import Dashboard, make_server
+            from .secrets import local_store
 
             dashboard = Dashboard(
                 args.state_dir, _read(args.config) if args.config else None,
                 allow_paid=args.allow_paid, catalog_url=args.catalog_url,
+                secrets=local_store(args.state_dir),
+                allow_subscription=args.allow_subscription,
             )
             dashboard.onboarding_pool.submit(dashboard.inspect_keyless)
             try:
@@ -85,12 +93,12 @@ def main(argv: list[str] | None = None) -> int:
         store = Store(args.state_dir)
         swarm = Orchestrator(store)
         if args.command == "discovery-trial":
-            from . import managed, provider_pool
+            from . import managed
 
-            providers = {name: managed.settings(name) for name, policy in managed.SERVICES.items()
-                         if policy.get("anonymous")}
-            raw, lanes = provider_pool.discovery_configuration(store, providers)
-            run_id = swarm.start(discovery.spec(discovery.retrieve(), lanes), raw, fixture=True)
+            providers = {"aihorde": remote_trial.GATEWAY, **{
+                name: managed.settings(name) for name, policy in managed.SERVICES.items() if policy.get("anonymous")
+            }}
+            run_id = discovery.start(store, providers)
             print(canonical({"run": run_id, "event": "run_created"}), file=sys.stderr, flush=True)
             swarm.resume(run_id)
             print(canonical(swarm.status(run_id)))
@@ -144,21 +152,22 @@ def main(argv: list[str] | None = None) -> int:
                                         worker["id"]),
                 )
                 spec = experiment.spec(ready)
-                run_id = swarm.start(spec, raw, fixture=True, allow_paid=args.allow_paid)
+                run_id = swarm.start(spec, raw, fixture=True, allow_paid=args.allow_paid,
+                                     allow_subscription=args.allow_subscription)
                 print(canonical({"run": run_id, "event": "run_created"}), file=sys.stderr, flush=True)
-                swarm.resume(run_id, allow_paid=args.allow_paid)
+                swarm.resume(run_id, allow_paid=args.allow_paid, allow_subscription=args.allow_subscription)
                 print(canonical(swarm.status(run_id)))
         elif args.command in ("demo", "run"):
             is_demo = args.command == "demo"
             run_id = swarm.start(
                 demo.SPEC if is_demo else _read(args.task), _read(args.config) if args.config else {},
-                fixture=is_demo, allow_paid=args.allow_paid,
+                fixture=is_demo, allow_paid=args.allow_paid, allow_subscription=args.allow_subscription,
             )
             print(canonical({"run": run_id, "event": "run_created"}), file=sys.stderr, flush=True)
-            swarm.resume(run_id, allow_paid=args.allow_paid)
+            swarm.resume(run_id, allow_paid=args.allow_paid, allow_subscription=args.allow_subscription)
             print(canonical(swarm.status(run_id)))
         elif args.command == "resume":
-            swarm.resume(args.run_id, allow_paid=args.allow_paid)
+            swarm.resume(args.run_id, allow_paid=args.allow_paid, allow_subscription=args.allow_subscription)
             print(canonical(swarm.status(args.run_id)))
         elif args.command == "status":
             print(canonical(swarm.status(args.run_id)))

@@ -110,9 +110,10 @@ class Agents:
                                                 feedback=feedback)
                 write_files(root, {task["outputs"][0]: value})
             elif discovery.matches(spec):
-                require(gateway["kind"] == "managed" and len(task["outputs"]) == 1,
-                        "Literature discovery needs an eligible managed provider")
-                value = discovery.produce(adapter(gateway), agent, task, inputs,
+                public = gateway["kind"] == "aihorde" and self.config.get("public_discovery") is True
+                require((gateway["kind"] == "managed" or public) and len(task["outputs"]) == 1,
+                        "Literature discovery needs an eligible hosted provider")
+                value = discovery.produce(adapter(gateway, public_discovery=public), agent, task, inputs,
                                           lambda call: audit("gateway_call", call), feedback)
                 write_files(root, {task["outputs"][0]: value})
             elif gateway["kind"] == "aihorde" or (gateway["kind"] == "managed" and remote_trial.matches(spec)):

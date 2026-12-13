@@ -31,13 +31,20 @@ def _credential_key(settings: dict) -> tuple:
     return settings["kind"], settings["base_url"], settings.get("catalog_url"), settings["key_env"]
 
 
-def set_gateway_token(settings: dict, token: str | None) -> None:
+def set_gateway_token(settings: dict, token: str | None, version: str | None = None) -> None:
     with _credentials_lock:
         key = _credential_key(settings)
         if token is None:
             _credentials.pop(key, None)
         else:
-            _credentials[key] = token, uuid.uuid4().hex
+            _credentials[key] = token, version or uuid.uuid4().hex
+
+
+def managed_session_credentials() -> list[tuple[str, str, str]]:
+    """Find provider credentials available in this interpreter for migration."""
+    with _credentials_lock:
+        return [(url, token, version) for (kind, url, _, _), (token, version) in _credentials.items()
+                if kind == "managed"]
 
 
 def gateway_token(settings: dict) -> str | None:
@@ -336,15 +343,16 @@ class FreeLLMAPI(Gateway):
 class AIHorde(Gateway):
     """Official anonymous hosted API for the fixed public math trial."""
 
-    def __init__(self, settings: dict, **kwargs):
+    def __init__(self, settings: dict, *, public_discovery=False, **kwargs):
         require(settings["base_url"] == HORDE_URL and not settings.get("catalog_url"),
                 "AI Horde uses its documented HTTPS endpoint")
         super().__init__(settings, token="unused")
+        self.public_discovery = public_discovery
 
     def _request(self, resource, body=None, headers=None):
         timeout = 90
         if body is not None:
-            from . import algorithm_trial
+            from . import algorithm_trial, discovery
             from .remote_trial import PUBLIC_PROMPTS
 
             messages = body.get("messages")
@@ -352,11 +360,14 @@ class AIHorde(Gateway):
                 isinstance(messages[0], dict) and messages[0].keys() == {"role", "content"}
                 and messages[0]["role"] == "user") else None
             algorithm = algorithm_trial.is_public_prompt(prompt)
+            literature = self.public_discovery and discovery.public_prompt(prompt)
             if prompt in (algorithm_trial.BENCHMARK, algorithm_trial.TOOL_PROMPT):
                 timeout = 30
-            require(messages in PUBLIC_PROMPTS or algorithm, "AI Horde anonymous requests accept fixed public prompts only")
+            require(messages in PUBLIC_PROMPTS or algorithm or literature,
+                    "AI Horde anonymous requests accept fixed public prompts only")
+            allowed_tokens = (768, 1400) if algorithm else (discovery.PUBLIC_BUDGET,) if literature else (32,)
             require(body.keys() <= {"messages", "max_tokens", "temperature", "model", "stream", "tools"}
-                    and (body.get("max_tokens") in (768, 1400) if algorithm else body.get("max_tokens") == 32)
+                    and body.get("max_tokens") in allowed_tokens
                     and ("tools" not in body or (prompt == algorithm_trial.TOOL_PROMPT
                                                  and body["tools"] == [algorithm_trial.TOOL])),
                     "Invalid anonymous trial request")

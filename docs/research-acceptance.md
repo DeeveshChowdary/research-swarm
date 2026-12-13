@@ -1,6 +1,26 @@
 # Autonomous research acceptance
 
-## December 12, 2026 decision
+## December 12, 2026 blocker retest
+
+**NO-GO for unattended research.** The bounded discovery workflow now completes with real free hosted workers and publishes a source-grounded report. Genuine Claude Code and Codex supervision still requires authorization for included subscription usage and confirmation that paid usage cannot start.
+
+| Blocker | Status | Evidence |
+| --- | --- | --- |
+| Credential persistence | PASS | Native macOS Keychain stored, retrieved across interpreter restarts, updated, and deleted a synthetic record. Dashboard tests confirmed restart restoration, migration from reachable in-process credentials, and absence of the synthetic key from responses and SQLite. |
+| Existing account reconnection | PARTIAL | The old dashboard's credential-bearing process still times out on its API. Its in-memory keys were unavailable to migrate through the app. Keychain had no previously saved production entries for this state directory. Account-backed routes remain unverified. |
+| Live research discovery | PASS | Run `30a698e3b6104747` retrieved 28 records from six searches, then published two proposals and two independent prior-art reviews. The final outputs came from two distinct AI Horde models. Kilo also returned a completion that exhausted its token budget. Three retries recovered from that failure and two timeouts. Two attributable calls overlapped. |
+| Citation verification and replay | PASS | Sixteen source-identifier and bibliographic checks passed. A separate lookup matched all 12 report links to the saved corpus and current registry records, including four arXiv preprints and eight Crossref proceedings records. The four output files replayed offline against their original hashes. Reviewers rated both opportunities uncertain. |
+| Native Claude Code and Codex | PARTIAL | Both first-party logins were checked again. Neither CLI launched inference. The included-allowance opt-in refuses API-key supervisors, rechecks each CLI login, and prevents switching an included-allowance run to paid mode on resume. Account-level overage and credit settings are outside the local login check. |
+| Scientific verification and failure recovery | PASS | The prior live algorithm publication replayed offline. The adversarial suite recorded zero false acceptances. A separate process kill during the bundled mock workload preserved the completed task, retried the interrupted task, and passed offline replay. |
+| Overall autonomous research | FAIL | Native planning, delegation, and review on the two user sessions remain unverified. Account-backed workers remain outside the tested pool. |
+
+[Published opportunity report](verification-results/research-opportunities.md) · [Machine-readable evidence](verification-results/acceptance.json)
+
+The source review confirmed that ShadowServe treats bandwidth-limited KV fetches and that AdaTree adapts speculative tree configuration to serving conditions. Mell addresses multi-GPU KV cache management. Its retrieved record does not establish the per-layer bitwidth allocation raised by the reviewer. The reported research gaps remain hypotheses. [ShadowServe](https://arxiv.org/abs/2509.16857v1) · [AdaTree](https://arxiv.org/abs/2611.38572v1) · [Mell](https://arxiv.org/abs/2501.06709)
+
+The native execution opt-in is `--allow-subscription`. It is for existing first-party sessions after the account owner confirms paid usage credits, paid overages, and auto-reload are disabled or unavailable for both accounts. Requests still count against the included allowance. [Claude plan usage](https://support.claude.com/en/articles/11145838-use-claude-code-with-your-pro-max-or-ultra-plan) · [ChatGPT credits and auto-reload](https://help.openai.com/en/articles/12642688-using-credits-for-flexible-usage-in-chatgpt-personal-plans)
+
+## Initial acceptance baseline
 
 **NO-GO for unattended research.** Live workers demonstrated concurrency and produced independently verified algorithms. Live literature search succeeded. The discovery trials stopped before independent prior-art reviews or a cited opportunity report could be published. Both native CLIs reported authenticated first-party sessions. Their zero-cost inference entitlement was unverified, so the acceptance runs used labeled scripted orchestration.
 
@@ -23,7 +43,7 @@ The previous credential-bearing dashboard returned HTTP 200 for its static shell
 
 Start the dashboard with `python3 -m research_swarm serve`. Under **Model pool**, let provider checks finish and select **Run research discovery acceptance**. The workflow runs the fixed objective “Discover promising, underexplored research problems in LLM inference efficiency.” It searches the two tracks independently using the public scholarly APIs. [arXiv API](https://info.arxiv.org/help/api/user-manual.html) · [Crossref REST API](https://www.crossref.org/documentation/retrieve-metadata/rest-api/)
 
-Two independent model groups work on speculative decoding and KV cache policies. The groups swap roles for the prior-art reviews. Each reviewer must cite a newly retrieved work and record overlap, uncertainty, feasibility, and potential impact. The report ranks the reviews by equal-weight scores. Verification resolves identifiers against the hash-pinned corpus and refuses publication when required citations are missing or fabricated. The review scores and descriptions of novelty remain provisional. The corpus contains bibliographic metadata and short abstract excerpts where available. Full-text review, exhaustive search, and experimental confirmation remain outside this acceptance run.
+Two independent model groups work on speculative decoding and KV cache policies. The groups swap roles for the prior-art reviews. Each reviewer must cite a newly retrieved work and record overlap, uncertainty, feasibility, and potential impact. The report ranks the reviews by equal-weight scores. Verification resolves identifiers against the hash-pinned corpus and refuses publication when required citations are missing or fabricated. The review scores and descriptions of novelty remain provisional. The corpus contains bibliographic metadata and short abstract excerpts where available. Full-text review, exhaustive search, and experimental confirmation remain outside this acceptance run. Anonymous AI Horde receives only the fixed public exercise, retrieved literature snippets, and outputs generated within that exercise.
 
 Open **Artifacts → Open retrieved literature snapshot** to inspect the search queries, source metadata, and response hashes, including on failed runs. A completed run also displays **Open cited opportunity report**. The CLI runs the same workflow against available keyless document routes.
 

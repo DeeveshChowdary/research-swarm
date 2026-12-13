@@ -50,6 +50,14 @@ def review(track, papers):
 
 
 class DiscoveryTests(unittest.TestCase):
+    def test_wrapped_and_aliased_output_is_accepted_once(self):
+        fields = ["title", "experiment"]
+        response = 'Here is the answer.\n```JSON\n{"title":"Technique","test":"Compare a baseline"}\n```'
+        self.assertEqual(discovery.decode_completion(response, fields),
+                         {"title": "Technique", "experiment": "Compare a baseline"})
+        with self.assertRaisesRegex(SwarmError, "exactly one"):
+            discovery.decode_completion(response + ' ["Another", "Compare a baseline"]', fields)
+
     def test_fabricated_id_and_missing_adversarial_source_are_rejected(self):
         papers = corpus()
         spec = validate_spec(discovery.spec(papers, [["one"], ["two"]]))
@@ -67,7 +75,8 @@ class DiscoveryTests(unittest.TestCase):
         settings = {name: managed.settings(name) for name in ("kilo-gateway", "ovh-ai-endpoints")}
         workers = [managed.worker_for("kilo-gateway", "example/model:free"),
                    managed.worker_for("ovh-ai-endpoints", "example/alternative"),
-                   managed.worker_for("kilo-gateway", "example/failover:free")]
+                   managed.worker_for("kilo-gateway", "example/failover:free"),
+                   managed.worker_for("ovh-ai-endpoints", "example/second-alternative")]
         received = []
 
         def inference(client, endpoint, request, headers, **kwargs):
@@ -76,12 +85,13 @@ class DiscoveryTests(unittest.TestCase):
                 rows = [{"id": w["route"], "pricing": {"prompt": "0", "completion": "0"},
                          "max_completion_tokens": 4096} for w in workers if w["provider"] == client.service]
                 return {"data": rows}, {}
-            body = json.loads(request["messages"][1]["content"])
-            is_review = body["proposal"] is not None
-            received.append((request["model"], is_review, body["track"]))
+            prompt = request["messages"][0]["content"]
+            is_review = prompt.startswith(discovery.REVIEW)
+            track = next(track for track in discovery.TRACKS if f"/ {track}." in prompt)
+            received.append((request["model"], is_review, track))
             if request["model"] == workers[0]["route"]:
                 raise HTTPError(client.base, 429, "Quota", {"Retry-After": "60"}, io.BytesIO(b"{}"))
-            answer = (review if is_review else proposal)(body["track"], papers)
+            answer = (review if is_review else proposal)(track, papers)
             return {"model": request["model"], "choices": [{"message": {"content": canonical(answer)}}]}, {}
 
         with (tempfile.TemporaryDirectory() as root, closing(Store(Path(root))) as store,
@@ -99,7 +109,9 @@ class DiscoveryTests(unittest.TestCase):
             swarm.resume(run)
             self.assertEqual(store.run(run)["status"], "succeeded")
             self.assertTrue(any(row["status"] == "unavailable" for row in store.attempts(run)))
-            self.assertEqual(store.run_metrics(run)["providers"], sorted(settings))
+            self.assertEqual({entry["provider"] for entry in store.events(run) if entry["event"] == "gateway_call"},
+                             set(settings))
+            self.assertTrue(any(entry["event"] == "worker_failover" for entry in store.events(run)))
             for track in discovery.TRACKS:
                 self.assertLess(next(i for i, (_, r, t) in enumerate(received) if not r and t == track),
                                 next(i for i, (_, r, t) in enumerate(received) if r and t == track))
