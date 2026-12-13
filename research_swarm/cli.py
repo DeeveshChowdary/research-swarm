@@ -55,6 +55,7 @@ def main(argv: list[str] | None = None) -> int:
     recorded.add_argument("runs", nargs="+")
     native = commands.add_parser("supervisor-trial", help="Run both CLI supervisors on one verified public math assignment")
     native.add_argument("--codex-model", default="gpt-6.2-sol", help="Exact model available under your Codex login")
+    native.add_argument("--worker-model", action="append", help="Pin one or two benchmarked free worker models in order")
     for command in (fixture, run, resume, serve, trial, native):
         command.add_argument("--allow-subscription", action="store_true",
                              help="Use included first-party CLI allowance. Confirm paid credits, overages and auto-reload are disabled.")
@@ -103,12 +104,19 @@ def main(argv: list[str] | None = None) -> int:
             workers = [row for row in available["workers"] if store.available_model_slots(row)]
             require(bool(workers), "The supervisor trial needs a currently benchmarked free math route")
             reliability = store.reliability()
-            worker = max(workers, key=lambda row: reliability.get(row["id"], (0, 0, 0))[0])
-            config = {**available, "workers": [worker], "parallelism": 1, "supervisors": {
+            if args.worker_model:
+                by_model = {row["model"]: row for row in workers}
+                require(1 <= len(set(args.worker_model)) == len(args.worker_model) <= 2
+                        and all(model in by_model for model in args.worker_model),
+                        "Pin one or two distinct benchmarked workers with available capacity")
+                workers = [by_model[model] for model in args.worker_model]
+            else:
+                workers = sorted(workers, key=lambda row: -reliability.get(row["id"], (0, 0, 0))[0])[:2]
+            config = {**available, "workers": workers, "parallelism": 1, "supervisors": {
                 "claude": {"auth": "session", "model": "claude-sonnet-4-6"},
                 "codex": {"auth": "session", "model": args.codex_model},
             }}
-            run_id = swarm.start(remote_trial.spec([worker], supervisor_trial=True), config,
+            run_id = swarm.start(remote_trial.spec(workers, supervisor_trial=True), config,
                                  fixture=True, allow_subscription=True)
             print(canonical({"run": run_id, "event": "run_created"}), file=sys.stderr, flush=True)
             swarm.resume(run_id, allow_subscription=True)

@@ -353,7 +353,7 @@ class AIHorde(Gateway):
         timeout = 90
         if body is not None:
             from . import algorithm_trial, discovery
-            from .remote_trial import PUBLIC_PROMPTS, REVISION, SUPERVISOR_TOKENS, TASK
+            from .remote_trial import PUBLIC_PROMPTS, REVISION, SUPERVISOR_REVISION, SUPERVISOR_TOKENS, TASK
 
             messages = body.get("messages")
             prompt = messages[0].get("content") if isinstance(messages, list) and len(messages) == 1 and (
@@ -366,7 +366,7 @@ class AIHorde(Gateway):
             require(messages in PUBLIC_PROMPTS or algorithm or literature,
                     "AI Horde anonymous requests accept fixed public prompts only")
             allowed_tokens = (768, 1400) if algorithm else (discovery.PUBLIC_BUDGET,) if literature else (32,)
-            if prompt in (TASK, REVISION):
+            if prompt in (TASK, REVISION, SUPERVISOR_REVISION):
                 allowed_tokens = (32, SUPERVISOR_TOKENS)
             require(body.keys() <= {"messages", "max_tokens", "temperature", "model", "stream", "tools"}
                     and body.get("max_tokens") in allowed_tokens

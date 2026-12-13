@@ -80,18 +80,18 @@ class Orchestrator:
         spec = validate_spec(spec)
         workers = raw_config.get("workers", [])
         supervisor_trial = (fixture and allow_subscription and not allow_paid and isinstance(workers, list)
-                            and len(workers) == 1 and isinstance(workers[0], dict) and "id" in workers[0]
+                            and 1 <= len(workers) <= 2 and all(isinstance(worker, dict) and "id" in worker for worker in workers)
                             and set(raw_config.get("supervisors", {})) == set(SUPERVISORS)
                             and spec == validate_spec(remote_trial.spec(workers, supervisor_trial=True)))
         config = load_config(raw_config, fixture=fixture, allow_paid=allow_paid, allow_subscription=allow_subscription,
                              supervisor_trial=supervisor_trial)
         config["verification_protocol"] = 1
         if supervisor_trial:
-            require(len(config["gateways"]) == len(config["workers"]) == 1
-                    and config["workers"][0].get("gateway") in config["gateways"]
-                    and config["workers"][0]["capabilities"] == ["math"]
+            require(len(config["workers"]) == len(workers)
+                    and all(worker.get("gateway") in config["gateways"] and worker["capabilities"] == ["math"]
+                            for worker in config["workers"])
                     and all(gateway["kind"] in ("aihorde", "managed")
-                    for gateway in config["gateways"].values()), "The supervisor trial needs one hosted public math route")
+                    for gateway in config["gateways"].values()), "The supervisor trial needs pinned hosted public math routes")
             config["supervisor_trial"] = True
         if config["supervisors"]:
             config["supervisor_usage"] = "included_subscription" if allow_subscription else "paid_authorized"
@@ -236,8 +236,8 @@ class Orchestrator:
     def _supervised_result(self, run, root, agents, brief, spec, plan, config, outputs) -> None:
         tasks = {task["id"] for task in plan["tasks"]}
         notes = None
-        rounds = 1 if config.get("supervisor_trial") else 2
-        for iteration in range(rounds):
+        earlier_verified = None
+        for iteration in range(2):
             suffix = f":{iteration}"
             phase = "verify" + str(iteration)
             receipt = self._stage(run, "verify-round" + suffix, lambda: self._verify(
@@ -269,7 +269,9 @@ class Orchestrator:
                     })
                 self._publish(run, root, spec, outputs, receipt, reviews)
                 return
-            if iteration == 0 and rounds > 1:
+            if iteration == 0:
+                if passed and config.get("supervisor_trial"):
+                    earlier_verified = outputs
                 self.store.event(run, "supervisor_disagreement", {
                     "stage": "result", "verification_passed": passed, "reviews": reviews,
                 })
@@ -277,12 +279,53 @@ class Orchestrator:
                 if notes["tasks"]:
                     outputs = self._implement(run, root, agents, spec, plan, config, revision=notes)
                     continue
+            if earlier_verified is not None and not passed and self._review_earlier_trial_candidate(
+                run, root, agents, brief, spec, plan, config, earlier_verified, notes,
+            ):
+                return
             self._stage(run, "verification", lambda: receipt)
             if evidence:
                 self._stage(run, "scientific-result", lambda: evidence)
             for label, review in reviews.items():
                 self._stage(run, f"result-review:{label}", lambda: review)
             raise SwarmError("Independent verification or supervisor approval failed after review")
+
+    def _review_earlier_trial_candidate(self, run, root, agents, brief, spec, plan, config, outputs, notes):
+        """Re-verify a saved candidate when the bounded revision regresses."""
+        phase = "verify-fallback"
+        receipt = self._stage(run, phase, lambda: self._verify(run, root, spec, outputs, config, phase))
+        reports = self._scientific_reports(run, agents, spec, plan, config, outputs, receipt, phase)
+        preliminary = self._scientific_decision(run, spec, config, receipt, reports, {}, phase, publish=False)
+        if not receipt["passed"] or preliminary["status"] != "verified":
+            return False
+        tasks = {task["id"] for task in plan["tasks"]}
+        reviews = {
+            label: self._stage(run, f"fallback-review:{label}", lambda: validate_review(agents.review(
+                label, "result", brief, {"files": outputs, "plan": plan, "previous_revisions": notes,
+                                         "verification": {**receipt, "evidence": preliminary},
+                                         "assessment": "Earlier unchanged worker output after the later revision failed"},
+            ), tasks), actor=self._supervisor_identity(config, label))
+            for label in SUPERVISORS
+        }
+        evidence = self._scientific_decision(run, spec, config, receipt, reports, reviews, phase)
+        if evidence["status"] != "verified" or not all(review["approve"] for review in reviews.values()):
+            return False
+        # A resumed rejected trial can already have terminal aliases. Retain
+        # their original bodies as well as the per-round evidence and events.
+        if self.store.checkpoint(run, "trial-fallback-selected") is None:
+            with self.store.db:
+                self.store.db.executemany("UPDATE checkpoints SET name = ? WHERE run = ? AND name = ?", [
+                    ("before-fallback:" + name, run, name)
+                    for name in ("verification", "scientific-result", *(f"result-review:{label}" for label in SUPERVISORS))
+                ])
+                self.store._save(run, "trial-fallback-selected", {"sha256": receipt["result_sha256"],
+                                                                 "source_round": "verify0"})
+        self._stage(run, "verification", lambda: receipt)
+        self._stage(run, "scientific-result", lambda: evidence)
+        for label, review in reviews.items():
+            self._stage(run, f"result-review:{label}", lambda: review)
+        self._publish(run, root, spec, outputs, receipt, reviews)
+        return True
 
     def _revision(self, run: str, plan: dict, spec: dict, receipt: dict, reviews: dict, feedback: dict) -> dict:
         requested = {}
@@ -342,10 +385,21 @@ class Orchestrator:
                     cutoff = revision["attempt_cutoffs"][task_id] if revision else 0
                     failures = [attempt for attempt in prior_failures if attempt["number"] > cutoff]
                     budget = task.get("max_attempts", 3) + int(bool(revision) and algorithm_trial.matches(spec))
-                    if config.get("supervisor_trial") and failures and all(
-                        attempt["error"] == remote_trial.INVALID_ANSWER for attempt in failures
-                    ):
-                        budget += 2
+                    previous = attempts[-1] if attempts else None
+                    if config.get("supervisor_trial"):
+                        if revision:
+                            producer = next((row for row in reversed(attempts)
+                                             if row["number"] <= cutoff and row["status"] == "passed"), None)
+                            if producer:
+                                ordered = sorted(task["worker_candidates"], key=lambda name: name == producer["agent"])
+                                task = {**task, "worker_candidates": ordered}
+                                if previous == producer:
+                                    previous = {**previous, "error": "Independent verification or review requested a revision"}
+                        budget = max(budget, len(task["worker_candidates"]))
+                        if budget == 1 and failures and all(
+                            attempt["error"] == remote_trial.INVALID_ANSWER for attempt in failures
+                        ):
+                            budget += 2
                     if len(failures) >= budget:
                         exhausted.append(task_id)
                         continue
@@ -374,7 +428,7 @@ class Orchestrator:
                     for dependency in task["depends_on"]:
                         inputs.update(outputs[dependency])
                     local = workspace(root / "workspaces", f"{task_id}-{number}", inputs)
-                    self.store.start_attempt(run, task_id, number, agent, local, attempts[-1] if attempts else None)
+                    self.store.start_attempt(run, task_id, number, agent, local, previous)
                     active[identity(agent) if "gateway" in agent else agent["id"]] += 1
                     feedback = failures[-1]["error"] if failures else None
                     work = task

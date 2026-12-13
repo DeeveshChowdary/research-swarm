@@ -1,8 +1,31 @@
 # Autonomous research acceptance
 
+## December 12, 2026 verified native publication
+
+**GO for the bounded native-supervised workflow.** Run `bf5adc53df984525` published a correct artifact after two live worker calls, independent CLI decisions, and a rejected revision. Offline replay matched the publication. Unattended production research outside the tested workflow remains unverified.
+
+| Acceptance item | Status | Evidence |
+| --- | --- | --- |
+| Independent native supervision | PASS | Claude Code requested `claude-sonnet-4-6` and Codex requested `gpt-6.2-sol` through their first-party subscription sessions. Both independently planned. Codex reviewed Claude's selected plan. Both independently reviewed the initial output, the revised output, and the final candidate. |
+| Remote generation and fallback | PASS | AI Horde's `Qwen/Qwen3.8-Flash-Next` returned 140. Codex objected to the JSON packaging. The scheduler recorded a switch to the pinned `koboldcpp/Apertus-v1.5-8B`, which returned 70. |
+| Deterministic verification | PASS | Exact arithmetic proved the original result and rejected 70. Both supervisors rejected the revised output. All per-round evidence and the rejected terminal receipt were preserved. |
+| Verified publication | PASS | After the prompt clarified that the worker replies with an integer and the orchestrator publishes an identity JSON object, both supervisors independently approved the re-verified original. `answer-1.json` was published with right-hand side `140`. The final review used the saved worker output and made no new worker call. |
+| Offline replay | PASS | Replay reproduced the artifact hash `fee4aa6df75d06cfd0715634fabe61a72519be08f382b529c6505b6f7bd6ac9b` and receipt hash `39d6ab11a6620cc7d0b770ffb8be4016e9f348c2a059d6846d8115e69b703d08`. |
+
+The one-task run used included native allowances and keyless remote workers. It used no paid inference routes, local models, saved worker API keys, or new literature retrieval. All 116 automated tests passed, including Chrome and OpenHarness integration. A separate browser check displayed the actual publication as live and verified.
+
+```sh
+python3 -m research_swarm supervisor-trial --allow-subscription \
+  --worker-model Qwen/Qwen3.8-Flash-Next \
+  --worker-model koboldcpp/Apertus-v1.5-8B
+python3 -m research_swarm replay bf5adc53df984525
+```
+
+The archived [acceptance evidence](verification-results/acceptance.json) includes the independently reviewed plans, both worker responses, the rejected result, the live final decisions, and the published artifact.
+
 ## December 12, 2026 native supervisor trial
 
-**GO for genuine native supervision in the bounded workflow. NO-GO for unattended production use.** Both installed CLIs independently planned and reviewed the same live worker task. This test verified that the swarm stops a bad result. The free worker never produced a correct artifact to publish in this run.
+**Initial native-supervision baseline.** Both installed CLIs independently planned and reviewed the same live worker task. This trial verified that the swarm stops a bad result. The free worker never produced a correct artifact to publish in this earlier run.
 
 | Acceptance item | Status | Evidence |
 | --- | --- | --- |

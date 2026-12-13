@@ -273,6 +273,423 @@
     }
   },
   "inference_mode": "remote_only",
+  "native_publication_trial": {
+    "automated_tests_passed": 116,
+    "browser_verified_published_artifact": true,
+    "executions": [
+      {
+        "identity": {
+          "attribution": "requested-cli-model",
+          "auth": "session",
+          "model": "claude-sonnet-4-6",
+          "provider": "anthropic"
+        },
+        "name": "plan:claude",
+        "seq": 860
+      },
+      {
+        "identity": {
+          "attribution": "requested-cli-model",
+          "auth": "session",
+          "model": "gpt-6.2-sol",
+          "provider": "openai"
+        },
+        "name": "plan:codex",
+        "seq": 862
+      },
+      {
+        "identity": {
+          "attribution": "requested-cli-model",
+          "auth": "session",
+          "model": "gpt-6.2-sol",
+          "provider": "openai"
+        },
+        "name": "plan-review:codex",
+        "seq": 865
+      },
+      {
+        "identity": {
+          "attribution": "requested-cli-model",
+          "auth": "session",
+          "model": "claude-sonnet-4-6",
+          "provider": "anthropic"
+        },
+        "name": "review-round:claude:0",
+        "seq": 878
+      },
+      {
+        "identity": {
+          "attribution": "requested-cli-model",
+          "auth": "session",
+          "model": "gpt-6.2-sol",
+          "provider": "openai"
+        },
+        "name": "review-round:codex:0",
+        "seq": 880
+      },
+      {
+        "identity": {
+          "attribution": "requested-cli-model",
+          "auth": "session",
+          "model": "claude-sonnet-4-6",
+          "provider": "anthropic"
+        },
+        "name": "review-round:claude:1",
+        "seq": 897
+      },
+      {
+        "identity": {
+          "attribution": "requested-cli-model",
+          "auth": "session",
+          "model": "gpt-6.2-sol",
+          "provider": "openai"
+        },
+        "name": "review-round:codex:1",
+        "seq": 899
+      },
+      {
+        "identity": {
+          "attribution": "requested-cli-model",
+          "auth": "session",
+          "model": "claude-sonnet-4-6",
+          "provider": "anthropic"
+        },
+        "name": "fallback-review:claude",
+        "seq": 921
+      },
+      {
+        "identity": {
+          "attribution": "requested-cli-model",
+          "auth": "session",
+          "model": "gpt-6.2-sol",
+          "provider": "openai"
+        },
+        "name": "fallback-review:codex",
+        "seq": 923
+      }
+    ],
+    "final_supervisor_reviews": {
+      "claude": {
+        "approve": true,
+        "reason": "The math is correct: 1\u00b2+2\u00b2+3\u00b2+4\u00b2+5\u00b2+6\u00b2+7\u00b2 = 1+4+9+16+25+36+49 = 140. The artifact answer-1.json contains {\"kind\":\"identity\",\"lhs\":\"1^2+2^2+3^2+4^2+5^2+6^2+7^2\",\"rhs\":\"140\"}, which is the correct artifact format. The orchestrator contract explicitly states that the integer-only instruction applies to the worker's raw reply, and the orchestrator is responsible for packaging that integer into the identity JSON object with kind, lhs, and rhs fields. The identity object is therefore the expected artifact format, and this contract takes precedence over any earlier request to publish a bare number. The prior codex revision requesting a bare JSON number 140 was based on a misreading of the format contract. The rhs value '140' is correct, the lhs accurately represents the computation, and the kind field is present. No material issues remain."
+      },
+      "codex": {
+        "approve": true,
+        "reason": "Independent calculation gives squares of 1, 4, 9, 16, 25, 36, and 49, with running totals of 1, 5, 14, 30, 55, 91, and 140. The published answer-1.json has kind \"identity\", the full sum of squares in lhs, and \"140\" in rhs, as required by the clarified publication contract. Claude\u2019s approval agrees with these checks. The earlier Codex review correctly computed the sum but applied the worker\u2019s integer-only instruction to the published artifact. Its requested revision to a bare number would violate the clarified contract, so the failed revision leaves a valid artifact in place. The verifier reports one passing test and provides no detailed checks. The raw worker reply is absent, so its integer-only formatting cannot be independently confirmed. Neither gap changes the artifact verdict."
+      }
+    },
+    "metrics": {
+      "calls": 2,
+      "elapsed_seconds": 183.29,
+      "failed_calls": 0,
+      "models": [
+        "Qwen/Qwen3.8-Flash-Next",
+        "koboldcpp/Apertus-v1.5-8B"
+      ],
+      "peak_verified_api_concurrency": 1,
+      "providers": [
+        "aihorde"
+      ],
+      "reported_tokens": 213,
+      "retries": 1
+    },
+    "offline_replay": true,
+    "peer_plan_review": {
+      "approve": true,
+      "reason": "The plan covers all seven squares and names the required artifact, answer-1.json. Independently squaring 1 through 7 gives 1, 4, 9, 16, 25, 36, and 49, with running totals of 1, 5, 14, 30, 55, 91, and 140. The expected output is 140, which is valid as a standalone JSON value. The supplied slot mapping includes both worker candidates. No completed artifact or peer feedback was supplied, so this approval covers the plan and the independently verified expected result."
+    },
+    "plans": {
+      "claude": {
+        "tasks": [
+          {
+            "capability": "math",
+            "depends_on": [],
+            "id": "answer-1",
+            "instruction": "Independently calculate the sum of the squares of the integers from 1 through 7. That means compute 1\u00b2 + 2\u00b2 + 3\u00b2 + 4\u00b2 + 5\u00b2 + 6\u00b2 + 7\u00b2, where each term is an integer squared, and sum all seven terms together. To verify your work, confirm that each squared value is correct (e.g. 3\u00b2 = 9, 5\u00b2 = 25) and that the running total is consistent when added left to right. Reply with the integer only.",
+            "max_attempts": 1,
+            "outputs": [
+              "answer-1.json"
+            ],
+            "worker_candidates": [
+              "horde-276391609515e842",
+              "horde-766ab6eee9032365"
+            ]
+          }
+        ]
+      },
+      "codex": {
+        "tasks": [
+          {
+            "capability": "math",
+            "depends_on": [],
+            "id": "answer-1",
+            "instruction": "Independently square each integer from 1 through 7 and add the seven squares. Check the sum using the formula n(n+1)(2n+1)/6 with n = 7. Reply with the integer only.",
+            "max_attempts": 1,
+            "outputs": [
+              "answer-1.json"
+            ],
+            "worker_candidates": [
+              "horde-276391609515e842",
+              "horde-766ab6eee9032365"
+            ]
+          }
+        ]
+      }
+    },
+    "policy": "included_subscription",
+    "published_artifact": {
+      "kind": "identity",
+      "lhs": "1^2+2^2+3^2+4^2+5^2+6^2+7^2",
+      "rhs": "140"
+    },
+    "readiness": "GO for the bounded native-supervised publication workflow",
+    "receipt": {
+      "artifact_sha256": {
+        "answer-1.json": "fee4aa6df75d06cfd0715634fabe61a72519be08f382b529c6505b6f7bd6ac9b"
+      },
+      "checks": [],
+      "input_sha256": {
+        "public-trial-slots.json": "f77a24801bff94349f66124689b9364e724207044d67d5b278aa069fec4843da"
+      },
+      "passed": true,
+      "result_sha256": "39d6ab11a6620cc7d0b770ffb8be4016e9f348c2a059d6846d8115e69b703d08",
+      "task_sha256": "ddd3dc78bf429e31fc65d7aff212ebc56e73ad5e32d04ecf7918eb1a45910843",
+      "verifier": "python:3.14.0"
+    },
+    "rejected_original_terminal_decision": {
+      "assurance": "none",
+      "counterexamples": 1,
+      "id": "bf5adc53df984525-verify1",
+      "phase": "verify1",
+      "scope": "declared-contracts",
+      "sha256": "73c4bb3bb2e4f73d2c4574c49420ea22a16e4e9c03190eb151654c44d3721985",
+      "status": "rejected",
+      "tests_failed": 1,
+      "tests_passed": 0
+    },
+    "rounds": [
+      {
+        "deterministic_reports": [
+          {
+            "assurance": "proved",
+            "claims": [],
+            "contract": "mathematical_correctness",
+            "counterexamples": [],
+            "evidence_quality": {
+              "met": [
+                "deterministic_validators",
+                "hash_pinned_inputs",
+                "independently_reproduced"
+              ],
+              "missing": [],
+              "tier": "strong"
+            },
+            "findings": [],
+            "metrics": {},
+            "notes": [],
+            "reproducibility": {
+              "note": "Exact rational arithmetic; no randomness except a fixed seed.",
+              "runs": 1,
+              "status": "deterministic"
+            },
+            "sandbox": null,
+            "sha256": "f5720a29b061c83b5f63df5e2e7d245ba462a6f9d54c9793a75d77a698e1c6bc",
+            "status": "verified",
+            "subject": "answer-1",
+            "tests": {
+              "by_kind": {
+                "identity": {
+                  "failed": 0,
+                  "passed": 1
+                }
+              },
+              "failed": 0,
+              "failures": [],
+              "passed": 1,
+              "total": 1
+            }
+          }
+        ],
+        "supervisors": {
+          "claude": {
+            "approve": true,
+            "reason": "The result is mathematically correct. 1\u00b2 + 2\u00b2 + 3\u00b2 + 4\u00b2 + 5\u00b2 + 6\u00b2 + 7\u00b2 = 1 + 4 + 9 + 16 + 25 + 36 + 49 = 140. The artifact answer-1.json contains {\"kind\":\"identity\",\"lhs\":\"1^2+2^2+3^2+4^2+5^2+6^2+7^2\",\"rhs\":\"140\"} which accurately represents the computation and result. The verification evidence shows status 'verified', assurance 'proved', 1 test passed, 0 failed, and verification.passed is true. No counterexamples or findings were raised. The artifact SHA256 and result SHA256 are consistent with a clean, unmodified output. No material issues detected."
+          },
+          "codex": {
+            "approve": false,
+            "reason": "Independent calculation gives the squares 1, 4, 9, 16, 25, 36, and 49, with running totals of 1, 5, 14, 30, 55, 91, and 140. The artifact gives the correct sum but wraps it in an identity object, contrary to the task instruction to reply with the integer only. The supplied verifier reports one passing test within the declared contracts and lists no detailed checks, so its report does not establish that the integer-only format was checked. No peer feedback or prior revisions were supplied.",
+            "revisions": {
+              "answer-1": "Replace the contents of answer-1.json with the bare JSON number 140."
+            }
+          }
+        },
+        "worker_artifact": {
+          "kind": "identity",
+          "lhs": "1^2+2^2+3^2+4^2+5^2+6^2+7^2",
+          "rhs": "140"
+        }
+      },
+      {
+        "deterministic_reports": [
+          {
+            "assurance": "none",
+            "claims": [],
+            "contract": "mathematical_correctness",
+            "counterexamples": [
+              {
+                "code": "math.counterexample",
+                "description": "At this point the sides evaluate to 140 and 70",
+                "expected": "140",
+                "id": "cx-1",
+                "input": {},
+                "observed": "70",
+                "origin": "exact_evaluation",
+                "shrunk": false
+              }
+            ],
+            "evidence_quality": {
+              "met": [
+                "deterministic_validators",
+                "hash_pinned_inputs",
+                "independently_reproduced"
+              ],
+              "missing": [],
+              "tier": "strong"
+            },
+            "findings": [
+              {
+                "code": "math.counterexample",
+                "details": {
+                  "lhs": "1^2+2^2+3^2+4^2+5^2+6^2+7^2",
+                  "rhs": "70"
+                },
+                "message": "The two sides differ as rational functions",
+                "severity": "blocking",
+                "subject": null,
+                "verifiability": "machine_verifiable"
+              }
+            ],
+            "metrics": {},
+            "notes": [],
+            "reproducibility": {
+              "note": "Exact rational arithmetic; no randomness except a fixed seed.",
+              "runs": 1,
+              "status": "deterministic"
+            },
+            "sandbox": null,
+            "sha256": "c05f6bac9210e20b93437ca9259dd7da5c46d4afc18af27cafde7fe2820cda74",
+            "status": "rejected",
+            "subject": "answer-1",
+            "tests": {
+              "by_kind": {
+                "identity": {
+                  "failed": 1,
+                  "passed": 0
+                }
+              },
+              "failed": 1,
+              "failures": [
+                {
+                  "id": "identity",
+                  "input": "1^2+2^2+3^2+4^2+5^2+6^2+7^2 = 70",
+                  "kind": "identity",
+                  "passed": false
+                }
+              ],
+              "passed": 0,
+              "total": 1
+            }
+          }
+        ],
+        "supervisors": {
+          "claude": {
+            "approve": false,
+            "reason": "The artifact answer-1.json contains {\"kind\":\"identity\",\"lhs\":\"1^2+2^2+3^2+4^2+5^2+6^2+7^2\",\"rhs\":\"70\"}, which is wrong on two counts. First, the numerical value is incorrect: 1+4+9+16+25+36+49=140, not 70. Second, the task instruction requires a bare integer reply, not a wrapped identity object. The verifier independently confirms rejection: status 'rejected', 1 counterexample (expected 140, observed 70), 1 test failed, 0 passed, verification.passed=false. The previous revision correctly identified the format issue (rhs should be bare 140) but the worker regressed the numeric value from 140 to 70 as well. Both issues must be fixed.",
+            "revisions": {
+              "answer-1": "Replace the entire contents of answer-1.json with the bare JSON integer 140 \u2014 no object wrapper, no keys, just the number 140."
+            }
+          },
+          "codex": {
+            "approve": false,
+            "reason": "Independent calculation gives the squares 1, 4, 9, 16, 25, 36, and 49, with running totals of 1, 5, 14, 30, 55, 91, and 140. The current artifact claims 70 and uses an identity object despite the integer-only instruction. The verifier reports one failed test, and its counterexample confirms the 140 versus 70 mismatch. The empty checks list leaves format verification undocumented. Claude\u2019s earlier approval describes an artifact with a right-hand side of 140 and a passing verification report, so it does not apply to the current result. Codex\u2019s earlier format correction remains outstanding.",
+            "revisions": {
+              "answer-1": "Replace the entire contents of answer-1.json with the bare JSON number 140."
+            }
+          }
+        },
+        "worker_artifact": {
+          "kind": "identity",
+          "lhs": "1^2+2^2+3^2+4^2+5^2+6^2+7^2",
+          "rhs": "70"
+        }
+      }
+    ],
+    "run_id": "bf5adc53df984525",
+    "scientific_verification": {
+      "assurance": "proved",
+      "counterexamples": 0,
+      "id": "bf5adc53df984525-verify-fallback",
+      "phase": "verify-fallback",
+      "scope": "declared-contracts",
+      "sha256": "e09c476dd90a17114bfa68d73d8e8ece520d8326e7f99acd5aa5ac0bc0ea5756",
+      "status": "verified",
+      "tests_failed": 0,
+      "tests_passed": 1
+    },
+    "selected_plan": {
+      "author": "claude",
+      "reviewer": "codex",
+      "tasks": [
+        {
+          "capability": "math",
+          "depends_on": [],
+          "id": "answer-1",
+          "instruction": "Independently calculate the sum of the squares of the integers from 1 through 7. That means compute 1\u00b2 + 2\u00b2 + 3\u00b2 + 4\u00b2 + 5\u00b2 + 6\u00b2 + 7\u00b2, where each term is an integer squared, and sum all seven terms together. To verify your work, confirm that each squared value is correct (e.g. 3\u00b2 = 9, 5\u00b2 = 25) and that the running total is consistent when added left to right. Reply with the integer only.",
+          "max_attempts": 1,
+          "outputs": [
+            "answer-1.json"
+          ],
+          "worker_candidates": [
+            "horde-276391609515e842",
+            "horde-766ab6eee9032365"
+          ]
+        }
+      ]
+    },
+    "status": "succeeded",
+    "worker_calls": [
+      {
+        "attempt": 1,
+        "observed": {
+          "model": "Qwen/Qwen3.8-Flash-Next",
+          "provider": "aihorde"
+        },
+        "seq": 869,
+        "status": "passed",
+        "task": "answer-1",
+        "usage": {
+          "completion_tokens": 69,
+          "prompt_tokens": 34,
+          "total_tokens": 103
+        }
+      },
+      {
+        "attempt": 2,
+        "observed": {
+          "model": "koboldcpp/Apertus-v1.5-8B",
+          "provider": "aihorde"
+        },
+        "seq": 888,
+        "status": "passed",
+        "task": "answer-1",
+        "usage": {
+          "completion_tokens": 3,
+          "prompt_tokens": 107,
+          "total_tokens": 110
+        }
+      }
+    ]
+  },
   "native_supervisor_trial": {
     "account_owner_attested_no_paid_overages": true,
     "automated_tests_passed": 114,

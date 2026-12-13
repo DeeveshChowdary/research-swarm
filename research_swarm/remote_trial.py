@@ -16,7 +16,10 @@ BENCHMARK = "Reply with the number 42 only."
 OBJECTIVE = "Independently calculate the sum of the squares of the integers from 1 through 7."
 TASK = OBJECTIVE + " Reply with the integer only."
 REVISION = "Recalculate 1² + 2² + 3² + 4² + 5² + 6² + 7². Reply with the final integer only."
-PUBLIC_PROMPTS = tuple([{"role": "user", "content": prompt}] for prompt in (BENCHMARK, TASK, REVISION))
+SUPERVISOR_REVISION = ("Independently add all seven squared terms: 1 + 4 + 9 + 16 + 25 + 36 + 49. "
+                       "Include the last term. Reply with the final integer only.")
+PUBLIC_PROMPTS = tuple([{"role": "user", "content": prompt}]
+                       for prompt in (BENCHMARK, TASK, REVISION, SUPERVISOR_REVISION))
 SUPERVISOR_TOKENS = 256
 INVALID_ANSWER = "Expected one unambiguous integer answer in the completion"
 EXPRESSION = "+".join(f"{value}^2" for value in range(1, 8))
@@ -53,9 +56,10 @@ def configuration(rows: dict, limit: int) -> dict:
 
 
 def spec(workers: list[dict], *, supervisor_trial: bool = False) -> dict:
-    require(len(workers) == 1 if supervisor_trial else 2 <= len(workers) <= 32,
-            "Use one benchmarked model for supervision acceptance or two or more for the public math trial")
-    slots = {f"answer-{index}.json": worker["id"] for index, worker in enumerate(workers, 1)}
+    require(1 <= len(workers) <= 2 if supervisor_trial else 2 <= len(workers) <= 32,
+            "Use one or two benchmarked models for supervision acceptance or two or more for the public math trial")
+    slots = ({"answer-1.json": [worker["id"] for worker in workers]} if supervisor_trial else
+             {f"answer-{index}.json": worker["id"] for index, worker in enumerate(workers, 1)})
     return {"objective": OBJECTIVE, "inputs": {SLOTS: canonical(slots)}, "outputs": list(slots), "checks": [],
             "scientific_checks": [{"id": Path(name).stem, "kind": "artifact", "artifact_kind": "identity",
                                    "output": name} for name in slots]}
@@ -68,17 +72,18 @@ def matches(brief: dict) -> bool:
 def check_supervisor_plan(proposal, brief):
     task, = proposal["tasks"]
     slots = json.loads(brief["inputs"][SLOTS])
+    candidates = next(iter(slots.values()))
     require(task.get("executor", "worker") == "worker" and not task["depends_on"]
             and task["capability"] == "math" and task.get("max_attempts") == 1
-            and task.get("worker_candidates") == list(slots.values()),
-            "Supervisor acceptance must delegate one attempt to the pinned remote math worker")
+            and task.get("worker_candidates") == (candidates if isinstance(candidates, list) else [candidates]),
+            "Supervisor acceptance must delegate one attempt to the ordered pinned remote math routes")
     return proposal
 
 
 def plan(brief: dict) -> dict:
     slots = json.loads(brief["inputs"][SLOTS])
     return {"tasks": [{"id": Path(name).stem, "instruction": TASK, "outputs": [name], "depends_on": [],
-                       "capability": "math", "worker_candidates": [worker], "max_attempts": 2}
+                       "capability": "math", "worker_candidates": worker if isinstance(worker, list) else [worker], "max_attempts": 2}
                       for name, worker in slots.items()]}
 
 
