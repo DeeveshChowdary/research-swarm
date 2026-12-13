@@ -347,3 +347,21 @@ pre {
 .vtable td.num { text-align: right; font-variant-numeric: tabular-nums; }
 .vtable tr[aria-current="true"] { background: var(--accent-light); }
 .vlist { margin: 6px 0; padding-left: 18px; line-height: 1.55; font-size: 12px; overflow-wrap: anywhere; }
+
+.campaign-form { display: grid; gap: .8rem; margin-bottom: 1.2rem; padding: 1.25rem; }
+.campaign-form h2 { margin: 0 0 .35rem; }
+.campaign-form p { margin: 0; }
+.campaign-form label { display: flex; gap: .55rem; align-items: start; }
+.campaign-form label[hidden] { display: none; }
+.campaign-form button { justify-self: start; }
+.campaign-section { padding: 1.2rem; min-width: 0; border-top: 1px solid var(--border, #d9dfeb); }
+.campaign-tasks, .campaign-events { list-style: none; padding: 0; margin: .65rem 0 0; }
+.campaign-tasks li, .campaign-events li { padding: .65rem 0; border-bottom: 1px solid var(--border, #d9dfeb); }
+.campaign-tasks p, .campaign-events p { margin: .3rem 0 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.campaign-events details { margin-top: .35rem; }
+.campaign-events pre, .campaign-artifact pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 24rem; overflow: auto; }
+.campaign-files { display: flex; flex-wrap: wrap; gap: .45rem; margin-block: .65rem; }
+.campaign-files button { overflow-wrap: anywhere; max-width: 100%; white-space: normal; }
+.campaign-artifact { padding: .8rem; border: 1px solid var(--border, #d9dfeb); border-radius: .5rem; overflow-wrap: anywhere; }
+.campaign-hash { overflow-wrap: anywhere; }
+.campaign-active { margin: .6rem 0; }

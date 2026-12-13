@@ -15,7 +15,7 @@ from importlib.resources import files
 from pathlib import Path, PurePosixPath
 from urllib.parse import parse_qs, urlsplit
 
-from . import algorithm_trial, demo, discovery, managed, objectives, provider_pool, remote_trial
+from . import algorithm_trial, campaign, demo, discovery, managed, objectives, provider_pool, remote_trial
 from .config import load_config
 from .gateways import credential_version, gateway_token, managed_session_credentials, set_gateway_token
 from .inference import MODE
@@ -35,6 +35,7 @@ STATIC = {
     "/style.css": ("style.css", "text/css; charset=utf-8"),
     "/icon.png": ("icon.png", "image/png"),
     "/verification.js": ("verification.js", "text/javascript; charset=utf-8"),
+    "/campaigns.js": ("campaigns.js", "text/javascript; charset=utf-8"),
 }
 
 
@@ -89,6 +90,7 @@ class Dashboard:
     def __init__(
         self, root: Path, config: dict | None = None, *, allow_paid: bool = False,
         catalog_url: str | None = None, demo_delay: float = 0.9, secrets=None, allow_subscription: bool = False,
+        colab_python: Path | None = None,
     ):
         if config is not None:
             load_config(config, fixture=not config.get("supervisors"), allow_paid=True)
@@ -107,6 +109,7 @@ class Dashboard:
         self.config = config
         self.allow_paid = allow_paid
         self.allow_subscription = allow_subscription
+        self.colab_python = colab_python
         self.catalog_url = catalog_url
         self.demo_delay = demo_delay
         self.operations: dict[str, str] = {}
@@ -390,7 +393,7 @@ class Dashboard:
     def _perform(self, run: str, action: str, paced: bool, cost: bool, subscription: bool) -> None:
         try:
             with closing(Store(self.root)) as store:
-                swarm = Orchestrator(store, demo_delay=self.demo_delay if paced else 0)
+                swarm = Orchestrator(store, demo_delay=self.demo_delay if paced else 0, colab_python=self.colab_python)
                 try:
                     if action == "replay":
                         swarm.replay(run)
@@ -430,6 +433,16 @@ class Dashboard:
         self._queue(run, "execute", paced=mode == "demo", cost=paid, subscription=subscription)
         return {"id": run}
 
+    def submit_campaign(self, store: Store, body: dict) -> dict:
+        object_fields(body, {"approve_subscription"}, {"colab"}, "campaign")
+        require(self.allow_subscription and body["approve_subscription"] is True,
+                "This campaign needs included-subscription authorization")
+        require(type(body.get("colab", False)) is bool, "Colab opt-in must be boolean")
+        require(not body.get("colab") or self.colab_python, "Start the server with an official Colab CLI interpreter")
+        run = campaign.start(store, gpu=body.get("colab", False))
+        self._queue(run, "execute", subscription=True)
+        return {"id": run}
+
     def _native_authorization(self, body):
         subscription = self.allow_subscription and body.get("approve_subscription") is True
         paid = self.allow_paid and body.get("approve_cost") is True
@@ -442,6 +455,18 @@ class Dashboard:
         active = self._operation(run) or store.is_active(run)
         if active:
             raise APIError(409, "This run already has an operation in progress")
+        data = campaign.campaign(record)
+        if data:
+            require(data["origin"] == "observed", "Historical campaigns are read-only")
+            if action == "resume":
+                require(record["status"] != "succeeded", "This campaign is already complete")
+                require(self.allow_subscription and body.get("approve_subscription") is True,
+                        "Resume with included-subscription authorization")
+                self._queue(run, action, subscription=True)
+            else:
+                require(record["status"] == "succeeded", "Only completed campaigns can be replayed")
+                self._queue(run, action)
+            return {"id": run, "operation": action}
         if action == "replay":
             require(record["status"] == "succeeded", "Only completed runs can be replayed")
             self._queue(run, action)
@@ -463,20 +488,28 @@ class Dashboard:
         evidence = store.checkpoint(record["id"], "scientific-result")
         mode = run_mode(record["config"])
         execution = store.execution_source(record["id"], record["config"])
+        data = campaign.campaign(record)
+        campaign_receipt = campaign.checkpoint(store, record["id"], "verify") if data else None
         return {
             "id": record["id"], "objective": record["spec"]["objective"], "created": record["created"],
             "status": status, "mode": mode, "execution": execution, "operation": operation,
             "supervisor_usage": record["config"].get("supervisor_usage"),
             "scientific_verification": evidence,
-            "verified": bool(receipt and receipt["passed"] and (not evidence or evidence["status"] == "verified")),
+            "verified": bool((receipt and receipt["passed"] and (not evidence or evidence["status"] == "verified"))
+                             or (campaign_receipt and campaign_receipt["evidence"]["passed"])),
             "inference_mode": "historical_local" if execution == "historical_local" else MODE,
             "error": record["error"],
+            "kind": "campaign" if data else "task",
         }
 
     def detail(self, store: Store, record: dict, after: int) -> dict:
         run = record["id"]
         summary = self.summary(store, record)
         status = Orchestrator(store).status(run)
+        if campaign.campaign(record):
+            events = list(store.events(run, after=after, limit=250))
+            return {**status, **summary, "events": events, "cursor": events[-1]["seq"] if events else after,
+                    "metrics": store.run_metrics(run)}
         plan = store.checkpoint(run, "plan") or {}
         planned = {task["id"]: task for task in plan.get("tasks", [])}
         events = list(store.events(run, after=after, limit=250))
@@ -527,6 +560,11 @@ class Dashboard:
     @staticmethod
     def artifact(store: Store, record: dict, name: str) -> dict:
         name = artifact_path(name)
+        if campaign.campaign(record):
+            selected = campaign.artifact(store, record, name)
+            if selected is None:
+                raise APIError(404, "Campaign artifact not found")
+            return selected
         require(record["status"] == "succeeded", "Artifacts are available after successful publication")
         if name not in record["spec"]["outputs"]:
             raise APIError(404, "Artifact not found")
@@ -726,6 +764,13 @@ def make_server(dashboard: Dashboard, port: int) -> ThreadingHTTPServer:
             with closing(Store(dashboard.root)) as store:
                 if self.command == "GET" and path == "/api/runs":
                     self._json(200, {"runs": [dashboard.summary(store, record) for record in store.run_summaries()]})
+                elif self.command == "GET" and path == "/api/campaigns":
+                    self._json(200, {"runs": [dashboard.summary(store, record) for record in store.run_summaries()
+                                             if campaign.campaign(record)],
+                                     "allow_subscription": dashboard.allow_subscription,
+                                     "colab_configured": bool(dashboard.colab_python)})
+                elif self.command == "POST" and path == "/api/campaigns":
+                    self._json(202, dashboard.submit_campaign(store, self._body()))
                 elif self.command == "POST" and path == "/api/runs":
                     self._json(202, dashboard.submit(store, self._body()))
                 elif self.command == "GET" and path == "/api/pool":

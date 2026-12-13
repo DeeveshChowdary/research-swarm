@@ -1,0 +1,434 @@
+{
+  "browser_observations": [
+    "Claude planning visible while in progress",
+    "pinned historical T4 artifact",
+    "completed campaign survived server restart",
+    "downloaded research-findings.md",
+    "offline replay and browser refresh"
+  ],
+  "gpu_lifecycle": [
+    {
+      "actor": {
+        "id": "colab",
+        "kind": "resource"
+      },
+      "event": "campaign_gpu",
+      "evidence": {
+        "message": "Checked free Colab allocation limits",
+        "preflight": {
+          "active": 0,
+          "paid_balance": 0.0,
+          "rate": 0.0
+        }
+      },
+      "kind": "colab",
+      "origin": "observed",
+      "resource": "colab",
+      "run": "8d0ff6ff6da64110",
+      "seq": 1019,
+      "status": "preflight",
+      "task": "gpu",
+      "time": 1797134869.573809
+    },
+    {
+      "actor": {
+        "id": "colab",
+        "kind": "resource"
+      },
+      "event": "campaign_gpu",
+      "evidence": {
+        "message": "Requesting one standard T4 through the official notebook client"
+      },
+      "kind": "colab",
+      "origin": "observed",
+      "resource": "colab",
+      "run": "8d0ff6ff6da64110",
+      "seq": 1020,
+      "status": "allocating",
+      "task": "gpu",
+      "time": 1797134869.5745049
+    },
+    {
+      "actor": {
+        "id": "colab",
+        "kind": "resource"
+      },
+      "event": "campaign_gpu",
+      "evidence": {
+        "message": "Standard GPU notebook allocation returned"
+      },
+      "kind": "colab",
+      "origin": "observed",
+      "resource": "colab",
+      "run": "8d0ff6ff6da64110",
+      "seq": 1021,
+      "status": "allocated",
+      "task": "gpu",
+      "time": 1797134872.255798
+    },
+    {
+      "actor": {
+        "id": "colab",
+        "kind": "resource"
+      },
+      "event": "campaign_gpu",
+      "evidence": {
+        "message": "Executing the fixed CUDA smoke-test cell"
+      },
+      "kind": "colab",
+      "origin": "observed",
+      "resource": "colab",
+      "run": "8d0ff6ff6da64110",
+      "seq": 1022,
+      "status": "running",
+      "task": "gpu",
+      "time": 1797134872.2559109
+    },
+    {
+      "actor": {
+        "id": "colab",
+        "kind": "resource"
+      },
+      "event": "campaign_gpu",
+      "evidence": {
+        "gpu": {
+          "driver": "580.82.07",
+          "gpu": "Tesla T4",
+          "memory_mib": 15360,
+          "python": "3.13.18",
+          "result": 140,
+          "torch": "2.14.1+cu130"
+        },
+        "message": "Executed and verified CUDA sum of squares"
+      },
+      "kind": "colab",
+      "origin": "observed",
+      "resource": "colab",
+      "run": "8d0ff6ff6da64110",
+      "seq": 1023,
+      "status": "output",
+      "task": "gpu",
+      "time": 1797134878.762186
+    },
+    {
+      "actor": {
+        "id": "colab",
+        "kind": "resource"
+      },
+      "event": "campaign_gpu",
+      "evidence": {
+        "message": "Releasing this campaign's notebook assignment"
+      },
+      "kind": "colab",
+      "origin": "observed",
+      "resource": "colab",
+      "run": "8d0ff6ff6da64110",
+      "seq": 1024,
+      "status": "releasing",
+      "task": "gpu",
+      "time": 1797134878.806457
+    },
+    {
+      "actor": {
+        "id": "colab",
+        "kind": "resource"
+      },
+      "event": "campaign_gpu",
+      "evidence": {
+        "message": "Notebook assignment released",
+        "postflight": {
+          "active": 0,
+          "paid_balance": 0.0,
+          "rate": 0.0
+        }
+      },
+      "kind": "colab",
+      "origin": "observed",
+      "resource": "colab",
+      "run": "8d0ff6ff6da64110",
+      "seq": 1025,
+      "status": "released",
+      "task": "gpu",
+      "time": 1797134879.252599
+    }
+  ],
+  "historical_import": {
+    "artifact_count": 27,
+    "id": "4db44a72a90e70f4",
+    "origin": "historical",
+    "source": {
+      "branch": "research/codex-swarm-pilot-2026-12-12",
+      "commit": "81fa38107954c0e63e60fe7ce8faa73485fbea94",
+      "url": "https://github.com/DeeveshChowdary/independent-research"
+    }
+  },
+  "live_run": "8d0ff6ff6da64110",
+  "offline_replay": {
+    "artifact_count": 10,
+    "passed": true,
+    "result_sha256": "ee99f42bffc4f7efe02716352a36b6b78e50332326d5e19d5aa0a812ca718eb3"
+  },
+  "published_artifacts": [
+    {
+      "name": "quest-proceedings.html",
+      "sha256": "9a5088207340cd34df80941926d47a51b2a6fd1127966d476ce1fe1680d72e39",
+      "source": null,
+      "task": "literature"
+    },
+    {
+      "name": "quest-source.json",
+      "sha256": "87a3fceb1f2dc4cc3f41d1f09dbced3c93a8672ab32b414bbde9efcd1c4d4f7f",
+      "source": null,
+      "task": "literature"
+    },
+    {
+      "name": "plan.md",
+      "sha256": "79a44fe06b83d8d071485a9dea965b76477355438fde1359de6636505ae970c7",
+      "source": null,
+      "task": "plan"
+    },
+    {
+      "name": "worker-witness.json",
+      "sha256": "d67349da684f9678c81b6872a1ef980d80396d395d086787218bc259b93741f4",
+      "source": null,
+      "task": "candidate"
+    },
+    {
+      "name": "experiment-source.py",
+      "sha256": "c80432c49e3b64fbcf8fefa1135ccf6b033c8d06dba62cff0797d90384711ad9",
+      "source": null,
+      "task": "implementation"
+    },
+    {
+      "name": "cpu-grid.json",
+      "sha256": "6af4f4a08d0ed755ebb13d4eb336576f0c22ff9f0880fa2a62c43dfaf91e02c8",
+      "source": null,
+      "task": "cpu"
+    },
+    {
+      "name": "verification.json",
+      "sha256": "5844d1deedfc12c92cf9b6cade16ae5e58329ea9b95ecdb1b916ffdb2404538d",
+      "source": null,
+      "task": "verify"
+    },
+    {
+      "name": "objection.md",
+      "sha256": "693ddad470752b5d22edffb170a5a147b4f1b15b442e1c6ee6ee06d52151807f",
+      "source": null,
+      "task": "objection"
+    },
+    {
+      "name": "colab-runtime.json",
+      "sha256": "cddb3d03588a2a3279d6d651732ff7a9e4e2478259183e69c1a30c41ed4dbd4e",
+      "source": null,
+      "task": "gpu"
+    },
+    {
+      "name": "research-findings.md",
+      "sha256": "ef0b1621b7fa9711de8b2ff48c5e41ef8d857e02e8c58191c67f49c8bb7a066a",
+      "source": null,
+      "task": "findings"
+    }
+  ],
+  "remote_worker": {
+    "ended_at": 1797134862.237474,
+    "gateway": "kilo-gateway",
+    "model": "nvidia/nemotron-3.5-lightning:free",
+    "observed": {
+      "model": "nvidia/nemotron-3.5-lightning:free",
+      "provider": "kilo-gateway",
+      "reported_provider": null
+    },
+    "provider": "kilo-gateway",
+    "quota": {},
+    "route": "nvidia/nemotron-3.5-lightning:free",
+    "started_at": 1797134858.0054169,
+    "status": "passed",
+    "usage": {
+      "completion_tokens": 562,
+      "prompt_tokens": 1289,
+      "total_tokens": 1851
+    }
+  },
+  "status": "succeeded",
+  "tasks": [
+    {
+      "attempts": [
+        {
+          "number": 1,
+          "status": "passed",
+          "updated": 1797134673.388921
+        }
+      ],
+      "owner": {
+        "id": "operator",
+        "kind": "local"
+      },
+      "status": "passed",
+      "task": "topic"
+    },
+    {
+      "attempts": [
+        {
+          "number": 1,
+          "status": "failed",
+          "updated": 1797134673.510632
+        },
+        {
+          "number": 2,
+          "status": "passed",
+          "updated": 1797134793.529589
+        }
+      ],
+      "owner": {
+        "id": "operator",
+        "kind": "local"
+      },
+      "status": "passed",
+      "task": "literature"
+    },
+    {
+      "attempts": [
+        {
+          "number": 1,
+          "status": "passed",
+          "updated": 1797134857.71639
+        }
+      ],
+      "owner": {
+        "id": "claude",
+        "kind": "native",
+        "model": "claude-sonnet-4-6",
+        "usage": "included_subscription"
+      },
+      "status": "passed",
+      "task": "plan"
+    },
+    {
+      "attempts": [
+        {
+          "number": 1,
+          "status": "passed",
+          "updated": 1797134862.238603
+        }
+      ],
+      "owner": {
+        "gateway": "kilo-gateway",
+        "id": "api-c298a77b3e2db01d2224",
+        "kind": "remote_api",
+        "model": "nvidia/nemotron-3.5-lightning:free",
+        "provider": "kilo-gateway",
+        "route": "nvidia/nemotron-3.5-lightning:free"
+      },
+      "status": "passed",
+      "task": "candidate"
+    },
+    {
+      "attempts": [
+        {
+          "number": 1,
+          "status": "passed",
+          "updated": 1797134862.241009
+        }
+      ],
+      "owner": {
+        "id": "cpu",
+        "kind": "local"
+      },
+      "status": "passed",
+      "task": "implementation"
+    },
+    {
+      "attempts": [
+        {
+          "number": 1,
+          "status": "passed",
+          "updated": 1797134862.276046
+        }
+      ],
+      "owner": {
+        "id": "cpu",
+        "kind": "local"
+      },
+      "status": "passed",
+      "task": "cpu"
+    },
+    {
+      "attempts": [
+        {
+          "number": 1,
+          "status": "passed",
+          "updated": 1797134862.277615
+        }
+      ],
+      "owner": {
+        "id": "verifier",
+        "kind": "local"
+      },
+      "status": "passed",
+      "task": "verify"
+    },
+    {
+      "attempts": [
+        {
+          "number": 1,
+          "status": "passed",
+          "updated": 1797134868.9193652
+        }
+      ],
+      "owner": {
+        "id": "codex",
+        "kind": "native",
+        "model": "gpt-6.2-sol",
+        "usage": "included_subscription"
+      },
+      "status": "passed",
+      "task": "objection"
+    },
+    {
+      "attempts": [
+        {
+          "number": 1,
+          "status": "passed",
+          "updated": 1797134879.337394
+        }
+      ],
+      "owner": {
+        "id": "colab",
+        "kind": "resource"
+      },
+      "status": "passed",
+      "task": "gpu"
+    },
+    {
+      "attempts": [
+        {
+          "number": 1,
+          "status": "passed",
+          "updated": 1797134879.339184
+        }
+      ],
+      "owner": {
+        "id": "operator",
+        "kind": "local"
+      },
+      "status": "passed",
+      "task": "findings"
+    }
+  ],
+  "verification": {
+    "claim": "falsified",
+    "metrics": {
+      "cases": 19440,
+      "faster": 4163,
+      "slower": 14668,
+      "tied": 609
+    },
+    "passed": true,
+    "witness_cost": {
+      "candidate": 5,
+      "full": 4
+    },
+    "worker_witness_valid": true
+  }
+}

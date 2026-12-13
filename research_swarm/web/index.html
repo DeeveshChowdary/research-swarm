@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="/style.css">
   <script src="/app.js" defer></script>
   <script src="/verification.js" defer></script>
+  <script src="/campaigns.js" defer></script>
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
@@ -20,6 +21,7 @@
     <nav class="side-nav" aria-label="Workspace navigation">
       <span class="nav-label">Workspace</span>
       <a href="#runs" id="runs-link"><span class="nav-icon icon-grid" aria-hidden="true"></span>Research runs</a>
+      <a href="#campaigns" id="campaigns-link"><span class="nav-icon icon-layers" aria-hidden="true"></span>Research campaigns</a>
       <a href="#pool" id="pool-link"><span class="nav-icon icon-layers" aria-hidden="true"></span>Model pool</a>
       <a href="#verification" id="verification-link"><span class="nav-icon icon-grid" aria-hidden="true"></span>Verification</a>
     </nav>
@@ -90,6 +92,26 @@
         <div id="pool-content"><p class="empty">Loading model pool…</p></div>
       </div>
       <div id="verification-view" hidden></div>
+      <div id="campaigns-view" hidden>
+        <section class="page-heading">
+          <div><h1>Research campaigns</h1><p>Follow checkpointed research, independent decisions, and experimental evidence.</p></div>
+        </section>
+        <form id="campaign-form" class="panel campaign-form">
+          <div><h2>Bounded page-selection study</h2><p>One primary source, one free worker, Claude and Codex, and a reproducible CPU experiment.</p></div>
+          <label><input type="checkbox" name="subscription"> Use included Claude and Codex allowance only. Paid credits, overages, and auto-reload are off.</label>
+          <label id="campaign-gpu-option" hidden><input type="checkbox" name="colab"> Also verify a standard free Colab T4 notebook.</label>
+          <button class="button button-primary" type="submit" disabled>Start research campaign</button>
+          <p id="campaign-subscription-help" class="subtle" hidden>Start the server with <code>--allow-subscription</code> to enable this campaign.</p>
+          <p id="campaign-request-error" class="form-error" role="alert" hidden></p>
+        </form>
+        <div class="workspace-grid">
+          <section class="panel history" aria-label="Campaign history">
+            <div class="section-heading panel-heading"><h2>Campaign history</h2></div>
+            <div class="run-list" id="campaign-list"></div>
+          </section>
+          <section class="panel run-detail" aria-label="Selected research campaign" id="campaign-detail"></section>
+        </div>
+      </div>
       <p id="announcement" class="sr-only" role="status" aria-live="polite"></p>
     </main>
   </div>

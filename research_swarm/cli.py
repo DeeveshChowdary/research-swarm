@@ -6,7 +6,7 @@ import os
 import sys
 from pathlib import Path
 
-from . import demo, discovery, experiment, remote_trial
+from . import campaign, campaign_history, demo, discovery, experiment, remote_trial
 from .config import load_config
 from .model import SwarmError, canonical
 from .orchestrator import Orchestrator
@@ -41,6 +41,14 @@ def main(argv: list[str] | None = None) -> int:
     serve.add_argument("--config", type=Path, help="Optional live provider configuration")
     serve.add_argument("--catalog-url", help="Optional host-accessible OmniRoute /v1 URL for catalog discovery")
     serve.add_argument("--allow-paid", action="store_true", help="Allow individually approved native supervisor runs")
+    for command in (serve, resume):
+        command.add_argument("--colab-python", type=Path, help="Absolute interpreter for the tested official Colab CLI")
+    import_campaign = commands.add_parser("campaign-import", help="Import pinned December pilot evidence as historical")
+    import_campaign.add_argument("--repo", type=Path, required=True, help="Local checkout containing the pilot commit")
+    record_git = commands.add_parser("campaign-record-git", help="Attach a real local research Git revision")
+    record_git.add_argument("run_id")
+    record_git.add_argument("--repo", type=Path, required=True)
+    record_git.add_argument("--ref", default="HEAD")
     pool = commands.add_parser("pool", help="Discover pinned free models and optionally benchmark them")
     trial = commands.add_parser("experiment", help="Run the independent three-model coding trial")
     for command in (pool, trial):
@@ -82,6 +90,7 @@ def main(argv: list[str] | None = None) -> int:
                 allow_paid=args.allow_paid, catalog_url=args.catalog_url,
                 secrets=local_store(args.state_dir),
                 allow_subscription=args.allow_subscription,
+                colab_python=args.colab_python,
             )
             dashboard.onboarding_pool.submit(dashboard.inspect_keyless)
             try:
@@ -94,8 +103,12 @@ def main(argv: list[str] | None = None) -> int:
                 dashboard.close()
             return 0
         store = Store(args.state_dir)
-        swarm = Orchestrator(store)
-        if args.command == "supervisor-trial":
+        swarm = Orchestrator(store, colab_python=getattr(args, "colab_python", None))
+        if args.command == "campaign-import":
+            print(canonical({"id": campaign_history.import_pilot(store, args.repo), "origin": "historical"}))
+        elif args.command == "campaign-record-git":
+            print(canonical(campaign_history.record_git(store, args.run_id, args.repo, args.ref)))
+        elif args.command == "supervisor-trial":
             from . import provider_pool
             from .model import require
 

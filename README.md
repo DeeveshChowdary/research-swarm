@@ -20,6 +20,8 @@ Text objectives create three Markdown deliverables with checks for structure, ob
 
 The server listens only on the loopback address. Use `serve --port PORT` to choose a different port. The JSON API serves run history at `/api/runs`, per-run status and incremental events at `/api/runs/{id}?after=SEQ`, and pool management at `/api/pool`. Submission, replay, and resume run in the background through the same Python orchestrator.
 
+Open **Research campaigns** for tracked literature retrieval, supervisor decisions, worker attempts, CPU verification, and optional free Colab notebook execution. The campaign timeline distinguishes observed execution from imported historical evidence. Use `serve --allow-subscription` to enable the bounded real campaign with authorized first-party CLI sessions. [Campaign setup, recovery, and evidence](docs/research-campaigns.md)
+
 ## Correctness and scientific verification
 
 The dashboard's **Run algorithm experiment** compares code written by independently benchmarked remote models. It verifies the implementations, generated tests and counterexamples and records the number of overlapping attributed API calls. [Algorithm experiment and replay](docs/algorithm-experiment.md)
@@ -41,7 +43,7 @@ python3 -m unittest discover -s tests -v
 
 The task implements exact mean and population variance plus a benchmark. The first worker reports a quota error. The scheduler retries the job with another worker while an independent benchmark task can run in parallel. Three distinct mock workers produce the three deliverables. The verifier compiles the code, checks examples, exhaustively evaluates 780 small integer samples, and checks a 10,000-sample workload against exact expected results. Each check runs twice in fresh directories. Replay checks the published hashes, reruns verification, and compares the receipt without calling a model.
 
-State defaults to `.research-swarm/`. Override it with `--state-dir PATH` before the subcommand or with `RESEARCH_SWARM_STATE_DIR`. Each run publishes `artifacts/`, `task.json`, and `receipt.json` under `<state-dir>/<run-id>/published/`. The receipt includes file hashes, check results and a result hash. Repeated demo runs with the same Python version produce identical receipts. Use `history` for the run list and `resume RUN_ID` after interruption or provider cooldown.
+State defaults to `.research-swarm/`. Override it with `--state-dir PATH` before the subcommand or with `RESEARCH_SWARM_STATE_DIR`. Task-manifest runs publish `artifacts/`, `task.json`, and `receipt.json` under `<state-dir>/<run-id>/published/`. Research campaigns save their artifacts and hashes with task checkpoints in SQLite. Repeated demo runs with the same Python version produce identical receipts. Use `history` for the run list and `resume RUN_ID` after interruption or provider cooldown.
 
 To install the CLI, run `python3 -m venv .venv` and `.venv/bin/pip install .`. The resulting entry point is `.venv/bin/research-swarm`.
 

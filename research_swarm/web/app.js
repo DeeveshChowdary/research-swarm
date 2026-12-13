@@ -88,7 +88,8 @@ function changeRoute() {
   const route = location.hash;
   if (route === "#main") return;
   store.epoch += 1;
-  store.page = route === "#pool" ? "pool" : /^#verification(?:\/|$)/.test(route) ? "verification" : "runs";
+  store.page = route === "#pool" ? "pool" : /^#verification(?:\/|$)/.test(route) ? "verification"
+    : /^#campaigns(?:\/|$)/.test(route) ? "campaigns" : "runs";
   const match = route.match(/^#run\/([0-9a-f]{16})$/);
   if (store.page === "runs" && match && match[1] !== store.id) {
     resetRun(match[1]);
@@ -98,8 +99,10 @@ function changeRoute() {
   }
   $("runs-view").hidden = store.page !== "runs";
   $("pool-view").hidden = store.page !== "pool";
-  $("breadcrumb").textContent = {pool: "Model pool", runs: "Research runs", verification: "Verification"}[store.page];
-  for (const name of ["runs", "pool"]) {
+  $("campaigns-view").hidden = store.page !== "campaigns";
+  $("breadcrumb").textContent = {pool: "Model pool", runs: "Research runs", verification: "Verification",
+    campaigns: "Research campaigns"}[store.page];
+  for (const name of ["runs", "pool", "campaigns"]) {
     if (name === store.page) $(name + "-link").setAttribute("aria-current", "page");
     else $(name + "-link").removeAttribute("aria-current");
   }
@@ -833,7 +836,7 @@ async function poll() {
     if (store.page === "runs") {
       const result = await api("/runs");
       if (epoch !== store.epoch) return;
-      store.runs = result.runs;
+      store.runs = result.runs.filter((run) => run.kind !== "campaign");
       if (!store.id && store.runs.length) resetRun(store.runs[0].id);
       renderHistory();
       if (store.id) {
@@ -841,6 +844,10 @@ async function poll() {
           const id = store.id;
           const {events, cursor, ...run} = await api("/runs/" + id + "?after=" + store.cursor);
           if (epoch !== store.epoch || id !== store.id) return;
+          if (run.kind === "campaign") {
+            location.hash = "#campaigns/" + id;
+            return;
+          }
           store.events.push(...events);
           store.cursor = cursor;
           if (store.run && store.run.status !== run.status) announce("Run " + (LABELS[run.status] || run.status));

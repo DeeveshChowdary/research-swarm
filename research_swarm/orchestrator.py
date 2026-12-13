@@ -7,7 +7,7 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
-from . import algorithm_trial, discovery, experiment, remote_trial
+from . import algorithm_trial, campaign, discovery, experiment, remote_trial
 from .agents import Agents
 from .config import capabilities, load_config, require_supervisor_authorization
 from .gateways import identity
@@ -70,10 +70,11 @@ def _attempt(
 
 
 class Orchestrator:
-    def __init__(self, store: Store, docker: Docker | None = None, *, demo_delay: float = 0):
+    def __init__(self, store: Store, docker: Docker | None = None, *, demo_delay: float = 0, colab_python=None):
         self.store = store
         self.docker = docker or Docker()
         self.demo_delay = demo_delay
+        self.colab_python = colab_python
 
     def start(self, spec: dict, raw_config: dict, *, fixture: bool = False, allow_paid: bool = False,
               allow_subscription: bool = False, public_discovery: bool = False) -> str:
@@ -121,6 +122,10 @@ class Orchestrator:
         with self.store.lock(run) as root:
             record = self.store.run(run)
             if record["status"] == "succeeded":
+                return
+            if campaign.campaign(record):
+                campaign.resume(self.store, record, root, self.docker, allow_paid=allow_paid,
+                                allow_subscription=allow_subscription, colab_python=self.colab_python)
                 return
             config = record["config"]
             require_remote_config(config)
@@ -562,6 +567,8 @@ class Orchestrator:
     def replay(self, run: str) -> dict:
         with self.store.lock(run) as root:
             record = self.store.run(run)
+            if campaign.campaign(record):
+                return campaign.replay(self.store, record)
             require(record["status"] == "succeeded", "Only completed runs can be replayed")
             expected = self.store.checkpoint(run, "verification")
             spec = record["spec"]
@@ -588,6 +595,10 @@ class Orchestrator:
 
     def status(self, run: str) -> dict:
         record = self.store.run(run)
+        if campaign.campaign(record):
+            interrupted = record["status"] == "running" and not self.store.is_active(run)
+            return {"run": run, "status": "interrupted" if interrupted else record["status"],
+                    "error": record["error"], **campaign.state(self.store, record, interrupted=interrupted)}
         plan = self.store.checkpoint(run, "plan")
         attempts = self.store.attempts(run)
         tasks = []

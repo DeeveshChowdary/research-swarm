@@ -349,6 +349,13 @@ class Store:
                    **json.loads(row["body"])}
 
     def execution_source(self, run: str, config: dict) -> str:
+        campaign = self.run(run)["spec"].get("campaign")
+        if campaign:
+            if campaign["origin"] == "historical":
+                return "historical"
+            if any(self.checkpoint(run, f"output:{stage}") is not None for stage in ("plan", "candidate", "objection")):
+                return "live"
+            return "unverified"
         gateways = config.get("gateways", {})
         if any(gateway["kind"] not in ("omniroute", "freellmapi", "aihorde", "managed") for gateway in gateways.values()):
             return "historical_local"
@@ -368,7 +375,7 @@ class Store:
     def run_metrics(self, run: str) -> dict:
         rows = self.db.execute(
             "SELECT event, time, body FROM events WHERE run = ? AND event IN "
-            "('run_running', 'run_succeeded', 'run_failed', 'gateway_call', 'attempt_started') ORDER BY seq", (run,),
+            "('run_running', 'run_succeeded', 'run_failed', 'run_blocked', 'gateway_call', 'attempt_started') ORDER BY seq", (run,),
         )
         started, ended = None, None
         calls = failures = tokens = retries = 0
@@ -378,7 +385,7 @@ class Store:
             if event == "run_running":
                 started = started if started is not None else row["time"]
                 ended = None
-            elif event in ("run_succeeded", "run_failed"):
+            elif event in ("run_succeeded", "run_failed", "run_blocked"):
                 ended = row["time"]
             else:
                 body = json.loads(row["body"])

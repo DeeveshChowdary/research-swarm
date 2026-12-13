@@ -100,6 +100,40 @@ class BrowserTests(unittest.TestCase):
             page.screenshot(path=str(Path(screenshot) / "swarm-mobile.png"), full_page=True)
         self.assertFalse(errors, errors)
 
+    def test_historical_campaign_preserves_provenance_and_artifact_navigation(self):
+        from contextlib import closing
+
+        from playwright.sync_api import expect
+
+        from research_swarm import campaign
+        from research_swarm.store import Store
+
+        address = self.start()
+        run = "b" * 16
+        task = campaign.definition("publication", "Recorded pilot artifact", "git")
+        source = {"url": "https://github.com/example/research/blob/abc/REPORT.md", "git_blob": "abc"}
+        with closing(Store(Path(self.directory.name))) as store:
+            store.add_run(run, {"objective": "Historical pilot fixture", "campaign": {
+                "origin": "historical", "template": "test", "steps": [task],
+            }}, {"supervisors": {}, "workers": [], "gateways": {}}, True)
+            store.save(run, "output:publication", {**campaign.output({}, **{"REPORT.md": "# Frozen evidence\n"}),
+                                                    "sources": {"REPORT.md": source}})
+            campaign.emit(store, run, task, "passed", {"message": "Historical fixture"}, origin="historical")
+            store.set_status(run, "succeeded")
+
+        page = self.browser.new_page()
+        self.addCleanup(page.close)
+        page.goto(address + "#campaigns/" + run)
+        expect(page.get_by_text("Historical evidence", exact=True)).to_be_visible()
+        expect(page.get_by_text("Reconstructed", exact=True)).to_be_visible()
+        expect(page.get_by_text("Original time unavailable", exact=False)).to_be_visible()
+        expect(page.get_by_role("button", name="Resume campaign")).to_have_count(0)
+        page.get_by_role("button", name="REPORT.md").click()
+        expect(page.get_by_label("Artifact preview").get_by_role("heading", name="Frozen evidence")).to_be_visible()
+        expect(page.get_by_role("link", name="Open pinned Git source")).to_have_attribute("href", source["url"])
+        page.reload()
+        expect(page.get_by_text("Historical evidence", exact=True)).to_be_visible()
+
     def test_pool_changes_and_free_catalog(self):
         from playwright.sync_api import expect
 
