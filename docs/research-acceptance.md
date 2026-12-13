@@ -2,7 +2,7 @@
 
 ## December 12, 2026 native supervisor trial
 
-**GO for genuine native supervision in the bounded workflow. NO-GO for unattended production use.** Both installed CLIs independently planned and reviewed the same live worker task. This test verified that the swarm stops a bad result. The free worker never produced a correct artifact to publish in this run, and the account-backed keys have yet to be verified across a dashboard restart.
+**GO for genuine native supervision in the bounded workflow. NO-GO for unattended production use.** Both installed CLIs independently planned and reviewed the same live worker task. This test verified that the swarm stops a bad result. The free worker never produced a correct artifact to publish in this run.
 
 | Acceptance item | Status | Evidence |
 | --- | --- | --- |
@@ -11,7 +11,8 @@
 | Live worker delegation | PASS | The chosen plan delegated one arithmetic task to the benchmarked AI Horde route `Qwen/Qwen3.8-Flash-Next`. The same route served three attributed calls, including two bounded output-format retries. |
 | Scientific gate and replay | PASS | The worker submitted 91 for the sum of squares from one through seven. The exact verifier returned 140 and blocked publication. Both supervisors also returned explicit rejection and revision requests. Offline adjudication reproduced the exact rejection and counterexample. The earlier published discovery run still replays offline. |
 | Correct native-approved publication | PARTIAL | No verified result was published by this bounded native trial. The earlier live discovery report remains verified and used scripted supervision. |
-| Provider-key restart | PARTIAL | The five reconnected providers were visible on the older memory-only dashboard at port 8771. The Keychain-backed dashboard at port 8772 reported no saved keys. The older process was preserved for the operator. Separate dashboard processes restored a synthetic provider key from the real macOS Keychain. |
+| Provider-key restart | PASS | A fresh Keychain-backed dashboard process on port 8772 restored all five replacement keys. The restarted dashboard displayed their sanitized catalog statuses. |
+| Account-backed provider connectivity | PARTIAL | Cohere listed four eligible routes. Requesty and Routeway returned catalogs with zero eligible free routes. Groq returned HTTP 403 and Z.ai returned HTTP 401. These were catalog checks only. |
 
 Trial ID `348944db22564cbb`. The account owner explicitly authorized included subscription usage and confirmed that paid credits, overages, and auto-reload could not be charged. The run used first-party CLI sessions and one exact free remote worker. No paid fallback, model downloads, or second research experiment were used.
 

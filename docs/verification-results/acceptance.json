@@ -278,9 +278,33 @@
     "automated_tests_passed": 114,
     "browser_observed_native_rejection": true,
     "connected_provider_keys": {
-      "keychain_count": 0,
+      "catalog_only": true,
+      "catalog_results": {
+        "cohere": {
+          "eligible_routes": 4,
+          "status": "reachable"
+        },
+        "groq": {
+          "http_status": 403,
+          "status": "access_denied_unspecified"
+        },
+        "requesty": {
+          "eligible_routes": 0,
+          "status": "reachable"
+        },
+        "routeway": {
+          "eligible_routes": 0,
+          "status": "reachable"
+        },
+        "zai": {
+          "http_status": 401,
+          "status": "credential_rejected"
+        }
+      },
+      "keychain_count": 5,
       "old_memory_only_count": 5,
-      "production_restart": "pending reconnection",
+      "production_restart": "passed",
+      "replacement_keys_restored": 5,
       "synthetic_dashboard_process_restart": "passed"
     },
     "counterexample": {
