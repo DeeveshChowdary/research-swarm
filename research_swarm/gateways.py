@@ -343,11 +343,12 @@ class FreeLLMAPI(Gateway):
 class AIHorde(Gateway):
     """Official anonymous hosted API for the fixed public math trial."""
 
-    def __init__(self, settings: dict, *, public_discovery=False, **kwargs):
+    def __init__(self, settings: dict, *, public_discovery=False, public_tournament=False, **kwargs):
         require(settings["base_url"] == HORDE_URL and not settings.get("catalog_url"),
                 "AI Horde uses its documented HTTPS endpoint")
         super().__init__(settings, token="unused")
         self.public_discovery = public_discovery
+        self.public_tournament = public_tournament
 
     def _request(self, resource, body=None, headers=None):
         timeout = 90
@@ -361,11 +362,13 @@ class AIHorde(Gateway):
                 and messages[0]["role"] == "user") else None
             algorithm = algorithm_trial.is_public_prompt(prompt)
             literature = self.public_discovery and discovery.public_prompt(prompt)
+            tournament = (self.public_tournament and isinstance(prompt, str) and len(prompt) <= 6500
+                          and prompt.startswith("Research opportunity review (public sources only):\nTopic: "))
             if prompt in (algorithm_trial.BENCHMARK, algorithm_trial.TOOL_PROMPT):
                 timeout = 30
-            require(messages in PUBLIC_PROMPTS or algorithm or literature,
+            require(messages in PUBLIC_PROMPTS or algorithm or literature or tournament,
                     "AI Horde anonymous requests accept fixed public prompts only")
-            allowed_tokens = (768, 1400) if algorithm else (discovery.PUBLIC_BUDGET,) if literature else (32,)
+            allowed_tokens = (768, 1400) if algorithm else (discovery.PUBLIC_BUDGET,) if literature or tournament else (32,)
             if prompt in (TASK, REVISION, SUPERVISOR_REVISION):
                 allowed_tokens = (32, SUPERVISOR_TOKENS)
             require(body.keys() <= {"messages", "max_tokens", "temperature", "model", "stream", "tools"}

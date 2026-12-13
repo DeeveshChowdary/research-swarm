@@ -41,6 +41,9 @@ def main(argv: list[str] | None = None) -> int:
     serve.add_argument("--config", type=Path, help="Optional live provider configuration")
     serve.add_argument("--catalog-url", help="Optional host-accessible OmniRoute /v1 URL for catalog discovery")
     serve.add_argument("--allow-paid", action="store_true", help="Allow individually approved native supervisor runs")
+    serve.add_argument("--research-repo", type=Path, help="Local research archive used for campaign context")
+    serve.add_argument("--experiment-image", help="An installed verifier image for bounded campaign code experiments")
+    serve.add_argument("--cached-providers", action="store_true", help="Use saved provider observations without startup probes")
     for command in (serve, resume):
         command.add_argument("--colab-python", type=Path, help="Absolute interpreter for the tested official Colab CLI")
     import_campaign = commands.add_parser("campaign-import", help="Import pinned December pilot evidence as historical")
@@ -84,6 +87,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "serve":
             from .dashboard import Dashboard, make_server
             from .secrets import local_store
+            from .runtime import Docker
 
             dashboard = Dashboard(
                 args.state_dir, _read(args.config) if args.config else None,
@@ -91,10 +95,14 @@ def main(argv: list[str] | None = None) -> int:
                 secrets=local_store(args.state_dir),
                 allow_subscription=args.allow_subscription,
                 colab_python=args.colab_python,
+                research_repo=args.research_repo,
+                experiment_image=Docker().image_id(args.experiment_image) if args.experiment_image else None,
             )
-            dashboard.onboarding_pool.submit(dashboard.inspect_keyless)
+            if not args.cached_providers:
+                dashboard.onboarding_pool.submit(dashboard.inspect_keyless)
             try:
                 with make_server(dashboard, args.port) as server:
+                    dashboard.recover_campaigns()
                     print(f"Research Swarm dashboard at http://127.0.0.1:{server.server_port}", flush=True)
                     server.serve_forever()
             except KeyboardInterrupt:

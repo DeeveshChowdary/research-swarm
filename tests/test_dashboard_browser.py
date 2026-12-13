@@ -134,6 +134,35 @@ class BrowserTests(unittest.TestCase):
         page.reload()
         expect(page.get_by_text("Historical evidence", exact=True)).to_be_visible()
 
+    def test_tournament_form_and_dark_mode_preserve_public_objective(self):
+        from contextlib import closing
+
+        from playwright.sync_api import expect
+        from research_swarm.store import Store
+
+        address = self.start(allow_subscription=True)
+        page = self.browser.new_page(color_scheme="dark")
+        self.addCleanup(page.close)
+        page.goto(address + "#campaigns")
+        expect(page.locator("html")).to_have_attribute("data-theme", "dark")
+        objective = "Compare independent exact token mapping mechanisms."
+        page.get_by_label("Campaign objective").fill(objective)
+        page.get_by_label("Initial topics, one per line").fill("Token boundaries\nDraft acceleration")
+        page.get_by_label("Free API call budget").fill("12")
+        page.get_by_label("Use included Claude and Codex allowance only", exact=False).check()
+        with patch.object(Dashboard, "_queue") as queue:
+            with page.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/api/campaigns")) as response:
+                page.get_by_role("button", name="Start research campaign").click()
+            run = response.value.json()["id"]
+            queue.assert_called_once_with(run, "execute", subscription=True)
+        expect(page.get_by_role("heading", name=objective)).to_be_visible()
+        expect(page.get_by_role("button", name="Agent hierarchy", exact=True)).to_be_visible()
+        with closing(Store(Path(self.directory.name))) as store:
+            row = store.run(run)
+            self.assertEqual(row["spec"]["objective"], objective)
+            self.assertEqual(row["config"]["remote_budget"], 12)
+            self.assertEqual(row["spec"]["campaign"]["seeds"], ["Token boundaries", "Draft acceleration"])
+
     def test_pool_changes_and_free_catalog(self):
         from playwright.sync_api import expect
 

@@ -79,6 +79,8 @@ def failure_reason(result) -> str:
 
 def generate(label: str, config: dict, docker: Docker, cwd: Path, network: str, prompt: str):
     command = command_for(label, config["model"])
+    if label == "claude" and config.get("effort") == "low":
+        command.extend(("--effort", "low"))
     if config.get("auth", "api_key") == "session":
         require_auth(label, config, cwd)
         return _process(command, cwd, session_env(), 180, stdin=prompt, capture_stderr=True)

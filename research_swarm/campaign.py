@@ -58,7 +58,8 @@ def campaign(record):
 
 def actor(owner):
     if owner in NATIVE:
-        return {"id": owner, "kind": "native", "model": NATIVE[owner]["model"], "usage": "included_subscription"}
+        return {"id": owner, "kind": "native", "provider": {"claude": "Anthropic", "codex": "OpenAI"}[owner],
+                "model": NATIVE[owner]["model"], "usage": "included_subscription"}
     if owner == "worker":
         return {"id": WORKER["id"], "kind": "remote_api", **assignment(WORKER)}
     return {"id": owner, "kind": "resource" if owner == "colab" else "local"}
@@ -108,9 +109,10 @@ def _retrieve():
                                  "quest-proceedings.html": page})
 
 
-def _native(owner, docker, path, prompt):
+def _native(owner, docker, path, prompt, *, effort=None):
     try:
-        reply = supervisors.generate(owner, NATIVE[owner], docker, path, "none", prompt)
+        config = {**NATIVE[owner], "effort": effort} if effort else NATIVE[owner]
+        reply = supervisors.generate(owner, config, docker, path, "none", prompt)
     except (OSError, SwarmError) as exc:
         raise Blocked(f"{owner} included CLI unavailable: {exc}") from exc
     if reply.code:
@@ -283,6 +285,11 @@ class Workflow:
 
 def resume(store, record, root, docker, *, allow_subscription, allow_paid, colab_python=None):
     data = campaign(record)
+    if data["template"] == "research-tournament-v1":
+        from . import tournament
+
+        tournament.resume(store, record, root, docker, allow_subscription, allow_paid)
+        return
     require(data["origin"] == "observed" and data["template"] == TEMPLATE, "Historical campaigns are read-only")
     require(allow_subscription and not allow_paid, "Campaigns require included-subscription authorization")
     run = record["id"]
@@ -335,7 +342,14 @@ def state(store, record, *, interrupted=False):
     attempts = store.attempts(run)
     task_states = []
     files = []
-    for step in data["steps"]:
+    tournament_data = data["template"] == "research-tournament-v1"
+    if tournament_data:
+        from . import tournament
+
+        definitions = tournament.tasks(store, run, data)
+    else:
+        definitions = data["steps"]
+    for step in definitions:
         checked = checkpoint(store, run, step["id"])
         tried = [item for item in attempts if item["task"] == step["id"]]
         status = (checked.get("status", "passed") if checked else tried[-1]["status"] if tried
@@ -343,16 +357,34 @@ def state(store, record, *, interrupted=False):
                   else "pending")
         if interrupted and status == "running":
             status = "interrupted"
-        task_states.append({**step, "status": status, "actor": step.get("actor") or actor(step["owner"]),
+        identity = tried[-1]["identity"] if tried else None
+        represented = (step.get("actor") or ({**identity, "id": tried[-1]["agent"],
+                        "kind": "remote_api"} if identity and identity.get("gateway") else None)
+                       or ({"id": step["owner"], "kind": "unassigned"}
+                           if tournament_data and step["owner"] == "worker" else actor(step["owner"])))
+        task_states.append({**step, "status": status, "actor": represented,
                             "evidence": checked["evidence"] if checked else {},
                             "attempts": tried})
         if checked:
             files.extend({"name": name, "sha256": sha, "task": step["id"], "source": checked.get("sources", {}).get(name)}
                          for name, sha in checked["hashes"].items())
-    final = checkpoint(store, run, "verify")
+    final = checkpoint(store, run, "select" if tournament_data else "verify")
+    active = [task for task in task_states if task["status"] == "running" and task["attempts"]]
+    budget = {}
+    if tournament_data:
+        config = record["config"]
+        workers = config["workers"] + (store.checkpoint(run, "tournament-community-pool") or [])
+        budget = {"worker_limit": config["parallelism"], "remote_budget": config["remote_budget"],
+                  "slot_policy": [dict(provider=worker["provider"], model=worker["model"], **store.model_quota(worker))
+                                  for worker in workers],
+                  "requested_remote": sum(bool(a["identity"] and a["identity"].get("gateway")) for a in attempts)}
     return {"origin": data["origin"], "template": data["template"], "historical": historical,
             "tasks": task_states, "artifacts": files, "verification": final["evidence"] if final else None,
-            "repository": data.get("repository"), "replay": store.checkpoint(run, "campaign-replay")}
+            "repository": data.get("repository"), "replay": store.checkpoint(run, "campaign-replay"),
+            "active_agents": len({item["actor"]["id"] for item in active
+                                  if item["actor"]["kind"] in ("native", "remote_api")}),
+            "active_tasks": len(active), "budget": budget,
+            "pause_requested": bool(store.setting("campaign-pause:" + run)) if tournament_data else False}
 
 
 def artifact(store, record, name):
@@ -373,6 +405,10 @@ def bytes_hash(text):
 
 
 def replay(store, record):
+    if campaign(record)["template"] == "research-tournament-v1":
+        from . import tournament
+
+        return tournament.replay(store, record)
     run = record["id"]
     data = state(store, record)
     require(record["status"] == "succeeded" and not data["historical"], "Only completed tracked campaigns can replay")

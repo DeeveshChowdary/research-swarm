@@ -353,7 +353,8 @@ class Store:
         if campaign:
             if campaign["origin"] == "historical":
                 return "historical"
-            if any(self.checkpoint(run, f"output:{stage}") is not None for stage in ("plan", "candidate", "objection")):
+            if any(self.checkpoint(run, f"output:{stage}") is not None
+                   for stage in ("plan", "candidate", "objection", "claude-plan", "codex-plan")):
                 return "live"
             return "unverified"
         gateways = config.get("gateways", {})

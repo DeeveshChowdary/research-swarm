@@ -15,7 +15,7 @@ from importlib.resources import files
 from pathlib import Path, PurePosixPath
 from urllib.parse import parse_qs, urlsplit
 
-from . import algorithm_trial, campaign, demo, discovery, managed, objectives, provider_pool, remote_trial
+from . import algorithm_trial, campaign, demo, discovery, managed, objectives, provider_pool, remote_trial, tournament
 from .config import load_config
 from .gateways import credential_version, gateway_token, managed_session_credentials, set_gateway_token
 from .inference import MODE
@@ -90,7 +90,7 @@ class Dashboard:
     def __init__(
         self, root: Path, config: dict | None = None, *, allow_paid: bool = False,
         catalog_url: str | None = None, demo_delay: float = 0.9, secrets=None, allow_subscription: bool = False,
-        colab_python: Path | None = None,
+        colab_python: Path | None = None, research_repo: Path | None = None, experiment_image: str | None = None,
     ):
         if config is not None:
             load_config(config, fixture=not config.get("supervisors"), allow_paid=True)
@@ -110,6 +110,8 @@ class Dashboard:
         self.allow_paid = allow_paid
         self.allow_subscription = allow_subscription
         self.colab_python = colab_python
+        self.research_repo = research_repo
+        self.experiment_image = experiment_image
         self.catalog_url = catalog_url
         self.demo_delay = demo_delay
         self.operations: dict[str, str] = {}
@@ -434,14 +436,33 @@ class Dashboard:
         return {"id": run}
 
     def submit_campaign(self, store: Store, body: dict) -> dict:
-        object_fields(body, {"approve_subscription"}, {"colab"}, "campaign")
+        object_fields(body, {"approve_subscription"}, {"colab", "objective", "seeds", "workers", "budget", "experiment"},
+                      "campaign")
         require(self.allow_subscription and body["approve_subscription"] is True,
                 "This campaign needs included-subscription authorization")
         require(type(body.get("colab", False)) is bool, "Colab opt-in must be boolean")
         require(not body.get("colab") or self.colab_python, "Start the server with an official Colab CLI interpreter")
-        run = campaign.start(store, gpu=body.get("colab", False))
+        if "objective" in body:
+            require(not body.get("colab"), "GPU allocation follows a separate research gate")
+            require(type(body.get("experiment", False)) is bool, "Experiment opt-in must be boolean")
+            require(not body.get("experiment") or self.experiment_image, "Configure a pinned verifier image first")
+            run = tournament.start(store, string(body["objective"], "objective"), body.get("seeds", []),
+                                   body.get("workers", 10), body.get("budget", 32), self.research_repo,
+                                   self.experiment_image if body.get("experiment") else None)
+        else:
+            run = campaign.start(store, gpu=body.get("colab", False))
         self._queue(run, "execute", subscription=True)
         return {"id": run}
+
+    def recover_campaigns(self):
+        if not self.allow_subscription:
+            return
+        with closing(Store(self.root)) as store:
+            for record in store.run_summaries():
+                data = campaign.campaign(record)
+                if (data and data["template"] == tournament.TEMPLATE and record["status"] in ("pending", "running")
+                        and not store.is_active(record["id"]) and not self._operation(record["id"])):
+                    self._queue(record["id"], "resume", subscription=True)
 
     def _native_authorization(self, body):
         subscription = self.allow_subscription and body.get("approve_subscription") is True
@@ -453,15 +474,21 @@ class Dashboard:
         object_fields(body, set(), {"approve_cost", "approve_subscription"} if action == "resume" else set(), "operation")
         run = record["id"]
         active = self._operation(run) or store.is_active(run)
+        data = campaign.campaign(record)
+        if action == "pause":
+            require(data and data["template"] == tournament.TEMPLATE and active, "Select an active research tournament")
+            store.save_setting("campaign-pause:" + run, True)
+            store.event(run, "campaign_pause_requested", {"actor": {"id": "operator"}, "status": "pending"})
+            return {"id": run, "operation": "pause"}
         if active:
             raise APIError(409, "This run already has an operation in progress")
-        data = campaign.campaign(record)
         if data:
             require(data["origin"] == "observed", "Historical campaigns are read-only")
             if action == "resume":
                 require(record["status"] != "succeeded", "This campaign is already complete")
                 require(self.allow_subscription and body.get("approve_subscription") is True,
                         "Resume with included-subscription authorization")
+                store.save_setting("campaign-pause:" + run, False)
                 self._queue(run, action, subscription=True)
             else:
                 require(record["status"] == "succeeded", "Only completed campaigns can be replayed")
@@ -489,7 +516,8 @@ class Dashboard:
         mode = run_mode(record["config"])
         execution = store.execution_source(record["id"], record["config"])
         data = campaign.campaign(record)
-        campaign_receipt = campaign.checkpoint(store, record["id"], "verify") if data else None
+        campaign_receipt = (campaign.checkpoint(store, record["id"], "select" if data["template"] == tournament.TEMPLATE
+                          else "verify") if data else None)
         return {
             "id": record["id"], "objective": record["spec"]["objective"], "created": record["created"],
             "status": status, "mode": mode, "execution": execution, "operation": operation,
@@ -768,7 +796,9 @@ def make_server(dashboard: Dashboard, port: int) -> ThreadingHTTPServer:
                     self._json(200, {"runs": [dashboard.summary(store, record) for record in store.run_summaries()
                                              if campaign.campaign(record)],
                                      "allow_subscription": dashboard.allow_subscription,
-                                     "colab_configured": bool(dashboard.colab_python)})
+                                     "colab_configured": bool(dashboard.colab_python),
+                                     "archive_configured": dashboard.research_repo is not None,
+                                     "experiment_configured": bool(dashboard.experiment_image)})
                 elif self.command == "POST" and path == "/api/campaigns":
                     self._json(202, dashboard.submit_campaign(store, self._body()))
                 elif self.command == "POST" and path == "/api/runs":
@@ -806,7 +836,7 @@ def make_server(dashboard: Dashboard, port: int) -> ThreadingHTTPServer:
                     self._run_endpoint(dashboard, store, request)
 
         def _run_endpoint(self, service: Dashboard, store: Store, request) -> None:
-            match = re.fullmatch(r"/api/runs/([0-9a-f]{16})(?:/(artifact|discovery|literature|resume|replay))?", request.path)
+            match = re.fullmatch(r"/api/runs/([0-9a-f]{16})(?:/(artifact|discovery|literature|resume|replay|pause))?", request.path)
             if not match:
                 raise APIError(404, "Page or API endpoint not found")
             run, action = match.groups()
@@ -838,7 +868,7 @@ def make_server(dashboard: Dashboard, port: int) -> ThreadingHTTPServer:
                     raise APIError(404, "Literature snapshot not found")
                 corpus = json.loads(record["spec"]["inputs"][discovery.CORPUS])
                 self._json(200, corpus)
-            elif self.command == "POST" and action in ("replay", "resume"):
+            elif self.command == "POST" and action in ("replay", "resume", "pause"):
                 self._json(202, service.action(store, record, action, self._body()))
             else:
                 raise APIError(405, "Method not allowed")

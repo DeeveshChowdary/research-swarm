@@ -20,7 +20,7 @@ Text objectives create three Markdown deliverables with checks for structure, ob
 
 The server listens only on the loopback address. Use `serve --port PORT` to choose a different port. The JSON API serves run history at `/api/runs`, per-run status and incremental events at `/api/runs/{id}?after=SEQ`, and pool management at `/api/pool`. Submission, replay, and resume run in the background through the same Python orchestrator.
 
-Open **Research campaigns** for tracked literature retrieval, supervisor decisions, worker attempts, CPU verification, and optional free Colab notebook execution. The campaign timeline distinguishes observed execution from imported historical evidence. Use `serve --allow-subscription` to enable the bounded real campaign with authorized first-party CLI sessions. [Campaign setup, recovery, and evidence](docs/research-campaigns.md)
+Open **Research campaigns** to enter an objective, compare sourced ideas, and follow independent workers and reviewers. Campaigns can pin prior research history and continue through a container-isolated CPU experiment after the topic gate. The timeline distinguishes observed execution from imported historical evidence. [Objective-driven tournaments](docs/research-tournaments.md), [tracked Colab and historical pilot](docs/research-campaigns.md)
 
 ## Correctness and scientific verification
 

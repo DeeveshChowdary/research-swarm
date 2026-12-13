@@ -2,11 +2,11 @@
 
 (() => {
   const state = {id: null, cursor: 0, events: [], run: null, listKey: "", detailKey: "", file: null,
-    preview: null, busy: false, pending: false, enabled: false};
+    preview: null, busy: false, pending: false, enabled: false, section: "topics", eventFilter: "all"};
   const form = $("campaign-form");
   const select = () => location.hash.match(/^#campaigns\/([0-9a-f]{16})$/)?.[1];
   const statusText = (status) => ({blocked: "Blocked", waiting: "Waiting for dependency",
-    rejected: "Rejected", preflight: "Free preflight", cleanup_pending: "Cleanup pending"}[status] ||
+    rejected: "Rejected", preflight: "Free preflight", cleanup_pending: "Cleanup pending", paused: "Paused"}[status] ||
     LABELS[status] || status?.replaceAll("_", " ") || "Recorded");
   const evidenceLink = (url, label) => {
     try {
@@ -19,8 +19,9 @@
   function owner(actor) {
     const names = {claude: "Claude Code", codex: "Codex", cpu: "CPU executor", colab: "Colab controller",
       verifier: "Independent verifier", operator: "Research operator", worker: "Worker"};
-    const name = actor?.provider || names[actor?.id] || actor?.id || "Unknown";
-    return actor?.model ? name + " · " + actor.model : name;
+    const name = actor?.kind === "native" ? names[actor.id] || actor.id
+      : actor?.provider || names[actor?.id] || actor?.id || "Unknown";
+    return actor?.model ? [name, actor.kind === "native" ? actor.provider : null, actor.model].filter(Boolean).join(" · ") : name;
   }
 
   function updateControls() {
@@ -90,8 +91,18 @@
   }
 
   function timeline(run) {
-    const events = state.events.filter((event) => event.event !== "checkpoint_saved");
+    const events = state.events.filter((event) => {
+      if (state.eventFilter === "all") return true;
+      if (state.eventFilter === "errors") return event.error || event.evidence?.reason || ["blocked", "failed", "interrupted"].includes(event.status);
+      if (state.eventFilter === "agents") return event.event === "gateway_call" || Boolean(event.actor?.model);
+      return event.event === "checkpoint_saved" || event.event === "replay_passed";
+    });
     const panel = node("section", {class: "campaign-section"}, node("h3", {}, "Timeline and logs"));
+    const selector = node("select", {"aria-label": "Filter campaign events"}, [["all", "All events"], ["agents", "Model activity"],
+      ["errors", "Failures and retries"], ["checkpoints", "Checkpoints and replay"]].map(([value, title]) =>
+      node("option", {value, selected: state.eventFilter === value ? "selected" : null}, title)));
+    selector.addEventListener("change", () => { state.eventFilter = selector.value; draw(); });
+    panel.append(node("div", {class: "campaign-toolbar"}, selector, node("span", {class: "subtle"}, events.length + " recorded")));
     if (!events.length) {
       panel.append(empty("Waiting for the first recorded event."));
       return panel;
@@ -140,6 +151,8 @@
         const blocked = task.attempts.at(-1)?.error || task.evidence.reason || task.evidence.error;
         const device = task.evidence.gpu?.gpu;
         const metrics = task.evidence.metrics;
+        const comparison = task.kind === "cpu_experiment" && task.evidence.baseline_reported_cost !== undefined
+          ? task.evidence : null;
         return node("li", {}, node("div", {class: "row"}, node("strong", {}, task.title),
           badge(task.status, statusText(task.status))), node("p", {class: "subtle"}, owner(task.actor),
           task.attempts.length ? " · " + task.attempts.length + (task.attempts.length === 1 ? " attempt" : " attempts") : ""),
@@ -150,8 +163,87 @@
           metrics?.cases ? node("p", {}, metrics.cases.toLocaleString() + " cases · " +
             metrics.slower.toLocaleString() + " slower · " + metrics.tied.toLocaleString() +
             " tied · " + metrics.faster.toLocaleString() + " faster") : null,
+          comparison ? node("p", {}, comparison.cases + " matched cases · reported cost " +
+            comparison.baseline_reported_cost + " baseline / " + comparison.candidate_reported_cost +
+            " candidate · " + comparison.mismatches.length + " answer mismatches") : null,
           task.evidence.decision ? node("p", {}, task.evidence.decision) : null);
       })));
+  }
+
+  function topicBoard(run) {
+    const lanes = new Map();
+    for (const task of run.tasks) {
+      if (!task.lane) continue;
+      const lane = lanes.get(task.lane) || {topic: task.topic, id: task.lane, tasks: {}};
+      lane.tasks[task.kind] = task;
+      lanes.set(task.lane, lane);
+    }
+    const verdict = run.verification;
+    const ranks = new Map((verdict?.ranked || []).map((row, index) => [row.lane, index + 1]));
+    const ordered = [...lanes.values()].sort((a, b) => (ranks.get(a.id) || 999) - (ranks.get(b.id) || 999));
+    const section = node("section", {class: "campaign-section"}, heading("Topic tournament",
+      verdict ? badge(verdict.selection ? "passed" : "blocked", verdict.selection ? "Hypothesis selected" : "No shared recommendation") : null));
+    if (!ordered.length) {
+      section.append(empty("Topic cards appear after the supervisors' discovery plans checkpoint."));
+      return section;
+    }
+    section.append(node("div", {class: "topic-board"}, ordered.map(({topic, id, tasks}) => {
+      const source = tasks.literature?.evidence?.papers || {};
+      const idea = tasks.ideation?.evidence;
+      const review = tasks.prior_art_review?.evidence;
+      const refs = [...new Set([...(idea?.citations || []), ...(review?.citations || [])])];
+      const phase = [tasks.literature, tasks.ideation, tasks.prior_art_review];
+      return node("article", {class: "topic-card" + (verdict?.selection === id ? " selected-topic" : "")},
+        node("div", {class: "row"}, ranks.has(id) ? badge("neutral", "Rank " + ranks.get(id)) : null,
+          review?.verdict ? badge(review.verdict === "overlap" ? "failed" : "neutral", review.verdict.replaceAll("_", " ")) : null),
+        node("h3", {}, idea?.title || topic), node("p", {class: "subtle"}, topic),
+        node("div", {class: "row topic-phases"}, phase.filter(Boolean).map((task) =>
+          badge(task.status, {literature:"Sources",ideation:"Proposal",prior_art_review:"Review"}[task.kind] + " · " + statusText(task.status)))),
+        idea?.hypothesis ? node("p", {}, idea.hypothesis) : null,
+        node("details", {"data-seq": id}, node("summary", {}, "Mechanism, checks and citations"),
+          idea?.falsifier ? node("p", {}, node("strong", {}, "Falsifier"), " " + idea.falsifier) : null,
+          review?.challenge ? node("p", {}, node("strong", {}, "Independent challenge"), " " + review.challenge) : null,
+          idea?.experiment ? node("p", {}, node("strong", {}, "Experiment"), " " + idea.experiment) : null,
+          node("ul", {class:"topic-citations"}, refs.filter((ref) => source[ref]).map((ref) =>
+            node("li", {}, evidenceLink(source[ref].url, source[ref].title)))),
+          node("p", {class: "subtle"}, Object.keys(source).length + " retrieved records")));
+    })));
+    return section;
+  }
+
+  function agentHierarchy(run) {
+    const section = node("section", {class: "campaign-section"}, heading("Agent hierarchy"));
+    const labels = {claude: "Claude Code", codex: "Codex", operator: "Operator"};
+    const assigned = run.tasks.filter((task) => task.attempts.length || (run.historical && task.actor.model));
+    const groups = Object.entries(labels).map(([key, label]) => {
+      const linked = assigned.filter((task) => task.parent === key || task.owner === key ||
+        (key === "operator" && !task.parent && !["claude", "codex"].includes(task.owner)));
+      if (!linked.length) return null;
+      return node("section", {class: "hierarchy-group"}, node("h3", {}, label),
+        node("ul", {class: "campaign-tasks"}, linked.map((task) =>
+          node("li", {}, node("div", {class: "row"}, node("strong", {}, task.title), badge(task.status, statusText(task.status))),
+            node("p", {class: "subtle"}, owner(task.actor), task.attempts.length ? " · " + task.attempts.length + " attempt(s)" : "")))));
+    }).filter(Boolean);
+    section.append(...groups);
+    if (!groups.length) section.append(empty("A task appears here after an agent actually receives its assignment."));
+    const quotas = run.budget?.slot_policy || [];
+    if (quotas.length) section.append(node("details", {"data-seq": "quota"}, node("summary", {}, "Free API budgets and model quota"),
+      node("p", {class: "subtle"}, "Local request windows and configured ceilings. First-party subscription balances are not exposed by the CLI."),
+      node("ul", {class: "campaign-tasks"}, quotas.map((quota) => node("li", {},
+        node("strong", {}, quota.provider + " · " + quota.model),
+        node("p", {}, quota.minute_used + " in 60 s" + (quota.rpm ? " / " + quota.rpm : "") +
+             " · " + quota.day_used + " in 24 h" + (quota.rpd ? " / " + quota.rpd : ""),
+             quota.retry_until > Date.now()/1000 ? " · cooldown until " + timeText(quota.retry_until) : ""))))));
+    return section;
+  }
+
+  function summaryStrip(run) {
+    const completed = run.tasks.filter((task) => task.status === "passed").length;
+    const failures = run.tasks.filter((task) => ["failed", "blocked", "interrupted"].includes(task.status)).length;
+    const stats = [[run.active_agents || 0, "Active agents"], [completed, "Checkpointed tasks"], [failures, "Failed or blocked"],
+      [run.metrics?.calls || 0, "Observed API attempts"]];
+    return node("div", {class: "campaign-stat-strip"}, stats.map(([value, label]) =>
+      node("div", {class: "campaign-stat"}, node("strong", {}, value), node("span", {}, label))));
   }
 
   function draw() {
@@ -161,7 +253,7 @@
       target.replaceChildren(empty(state.id ? "Loading campaign…" : "Select a campaign to see its recorded activity.", true));
       return;
     }
-    const key = JSON.stringify([run, state.cursor, state.file, state.preview]);
+    const key = JSON.stringify([run, state.cursor, state.file, state.preview, state.section, state.eventFilter]);
     if (key === state.detailKey) return;
     state.detailKey = key;
     const open = new Set([...target.querySelectorAll("details[open]")].map((item) => item.dataset.seq));
@@ -169,6 +261,9 @@
     const canReplay = !run.historical && run.status === "succeeded" && !run.operation;
     const resume = canResume ? button("Resume campaign", "resume") : null;
     const replay = canReplay ? button("Replay checks offline", "replay") : null;
+    const isTournament = run.template === "research-tournament-v1";
+    const pause = isTournament && active(run) && !run.pause_requested ? button("Pause after active tasks", "pause") : null;
+    pause?.addEventListener("click", () => request("/runs/" + run.id + "/pause", {}));
     resume?.addEventListener("click", () => {
       if (!form.elements.subscription.checked) {
         fail($("campaign-request-error"), "Confirm included subscription allowance before resuming.");
@@ -181,13 +276,31 @@
     target.replaceChildren(node("div", {class: "run-header"},
       node("div", {class: "row"}, badge(run.historical ? "neutral" : run.execution, source),
         badge(run.status, statusText(run.status), true), badge("neutral", "Remote API only")),
-      node("h2", {}, run.objective), node("div", {class: "row"}, resume, replay),
+      node("h2", {}, run.objective), node("div", {class: "row"}, resume, replay, pause),
+      run.pause_requested && active(run) ? notice("Pause requested. Active tasks are finishing.") : null,
+      isTournament ? summaryStrip(run) : null,
+      isTournament && active(run) && state.section !== "tasks" ? node("div", {class: "row campaign-active", "aria-label": "Active campaign agents"},
+        run.tasks.filter((task) => task.status === "running" && task.actor.model)
+          .map((task) => badge("running", owner(task.actor) + " · " + task.title, true))) : null,
+      isTournament && run.budget?.remote_budget ? node("p", {class: "subtle"},
+        run.budget.requested_remote + " / " + run.budget.remote_budget + " free worker attempts · worker ceiling " +
+        run.budget.worker_limit + " · " + (run.metrics?.peak_verified_api_concurrency || 0) + " peak verified concurrent calls") : null,
       run.historical ? notice("Timeline entries were reconstructed from the pinned Git snapshot. Original execution times are shown only where recorded.") : null,
       run.repository ? node("p", {}, evidenceLink(run.repository.url + "/commit/" + run.repository.commit,
         "Source commit " + run.repository.commit.slice(0, 12))) : null,
       run.error ? notice(run.error, "error") : null,
       run.replay ? notice("Offline replay verified the result and artifact hashes.", "success") : null),
-    taskView(run), artifactView(run), timeline(run));
+    ...(!isTournament ? [taskView(run), artifactView(run), timeline(run)] : [
+      node("div", {class: "campaign-tabs", role: "group", "aria-label": "Campaign views"},
+        [["topics", "Topic board"], ["agents", "Agent hierarchy"], ["tasks", "Tasks and GPU"],
+         ["logs", "Activity log"], ["artifacts", "Artifacts"]].map(([key, label]) => {
+          const tab = button(label, key);
+          tab.setAttribute("aria-pressed", String(state.section === key));
+          tab.addEventListener("click", () => { state.section = key; draw(); });
+          return tab;
+        })),
+      {topics: topicBoard, agents: agentHierarchy, tasks: taskView, logs: timeline, artifacts: artifactView}[state.section](run),
+    ]));
     for (const item of target.querySelectorAll("details")) item.open = open.has(item.dataset.seq);
   }
 
@@ -200,7 +313,7 @@
       if (epoch !== store.epoch) return;
       state.enabled = data.allow_subscription;
       $("campaign-subscription-help").hidden = state.enabled;
-      $("campaign-gpu-option").hidden = !data.colab_configured;
+      $("campaign-experiment-option").hidden = !data.experiment_configured;
       updateControls();
       const id = select() || data.runs[0]?.id;
       if (id !== state.id) {
@@ -236,7 +349,10 @@
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     if (state.enabled && form.elements.subscription.checked) {
-      request("/campaigns", {approve_subscription: true, colab: form.elements.colab.checked});
+      const fields = form.elements;
+      request("/campaigns", {approve_subscription: true, objective: fields.objective.value,
+        seeds: fields.seeds.value.split(/\r?\n/).map((topic) => topic.trim()).filter(Boolean),
+        workers: Number(fields.workers.value), budget: Number(fields.budget.value), experiment: fields.experiment.checked});
     }
   });
   window.addEventListener("hashchange", refresh);

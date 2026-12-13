@@ -1098,6 +1098,19 @@ $("pool-content").addEventListener("submit", async (event) => {
   }
 });
 window.addEventListener("hashchange", changeRoute);
+const theme = $("theme-toggle");
+const mediaTheme = window.matchMedia("(prefers-color-scheme: dark)");
+function colorTheme(mode) {
+  document.documentElement.dataset.theme = mode;
+  theme.textContent = mode === "dark" ? "Light mode" : "Dark mode";
+  theme.setAttribute("aria-pressed", String(mode === "dark"));
+}
+colorTheme(localStorage.getItem("swarm-theme") || (mediaTheme.matches ? "dark" : "light"));
+theme.addEventListener("click", () => {
+  const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  localStorage.setItem("swarm-theme", next);
+  colorTheme(next);
+});
 changeRoute();
 if (store.page !== "pool") loadPool();
 poll();

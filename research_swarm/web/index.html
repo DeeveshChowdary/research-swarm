@@ -32,7 +32,8 @@
   <div class="application">
     <header class="topbar">
       <div class="breadcrumbs"><span>Workspace</span><span aria-hidden="true">/</span><strong id="breadcrumb">Research runs</strong></div>
-      <span class="connection" id="connection"><i></i> Local server</span>
+      <div class="topbar-actions"><button id="theme-toggle" class="text-button" type="button" aria-label="Toggle dark mode">Dark mode</button>
+        <span class="connection" id="connection"><i></i> Local server</span></div>
     </header>
     <main id="main" tabindex="-1">
       <div class="notice error" id="page-error" hidden role="alert"></div>
@@ -97,9 +98,15 @@
           <div><h1>Research campaigns</h1><p>Follow checkpointed research, independent decisions, and experimental evidence.</p></div>
         </section>
         <form id="campaign-form" class="panel campaign-form">
-          <div><h2>Bounded page-selection study</h2><p>One primary source, one free worker, Claude and Codex, and a reproducible CPU experiment.</p></div>
+          <div><h2>Start a research campaign</h2><p>Claude and Codex delegate independent topic research. Free workers receive the public objective and literature. The configured private archive is reserved for supervisors.</p></div>
+          <label class="campaign-field">Campaign objective <textarea name="objective" rows="4" required maxlength="3000" placeholder="What should the swarm investigate?"></textarea></label>
+          <label class="campaign-field">Initial topics, one per line <textarea name="seeds" rows="3" maxlength="13000" placeholder="Optional. Supervisors can propose new topics."></textarea></label>
+          <div class="campaign-form-row">
+            <label>Worker limit <select name="workers"><option>10</option><option>25</option><option>50</option><option>100</option><option>128</option></select></label>
+            <label>Free API call budget <input name="budget" type="number" min="6" max="256" value="24" required></label>
+          </div>
           <label><input type="checkbox" name="subscription"> Use included Claude and Codex allowance only. Paid credits, overages, and auto-reload are off.</label>
-          <label id="campaign-gpu-option" hidden><input type="checkbox" name="colab"> Also verify a standard free Colab T4 notebook.</label>
+          <label id="campaign-experiment-option" hidden><input type="checkbox" name="experiment"> Continue to a container-isolated CPU experiment if a hypothesis clears review.</label>
           <button class="button button-primary" type="submit" disabled>Start research campaign</button>
           <p id="campaign-subscription-help" class="subtle" hidden>Start the server with <code>--allow-subscription</code> to enable this campaign.</p>
           <p id="campaign-request-error" class="form-error" role="alert" hidden></p>
