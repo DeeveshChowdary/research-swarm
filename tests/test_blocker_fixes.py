@@ -12,7 +12,9 @@ from research_swarm.dashboard import Dashboard
 from research_swarm.gateways import AIHorde, gateway_token, set_gateway_token
 from research_swarm.model import SwarmError, canonical
 from research_swarm.orchestrator import Orchestrator
+from research_swarm.runtime import ProcessResult
 from research_swarm.store import Store
+from research_swarm.supervisors import failure_reason
 
 
 class MemoryKeychain:
@@ -76,6 +78,38 @@ class PersistenceTests(unittest.TestCase):
             self.assertEqual(store.run(run)["config"]["supervisor_usage"], "included_subscription")
             with self.assertRaisesRegex(SwarmError, "included subscription policy"):
                 swarm.resume(run, allow_paid=True)
+
+    def test_bounded_supervisor_trial_uses_the_existing_public_verifier(self):
+        worker = remote_trial.horde_workers({"example/model": {"owned_by": "aihorde"}})[0]
+        spec = remote_trial.spec([worker], supervisor_trial=True)
+        config = {"workers": [worker], "gateways": {"aihorde": remote_trial.GATEWAY},
+                  "supervisors": {label: {"auth": "session", "model": "test-model"}
+                                  for label in ("claude", "codex")}}
+        with tempfile.TemporaryDirectory() as directory, closing(Store(Path(directory))) as store:
+            swarm = Orchestrator(store)
+            rid = swarm.start(spec, config, fixture=True, allow_subscription=True)
+            record = store.run(rid)
+            self.assertTrue(record["config"]["supervisor_trial"])
+            self.assertIsNone(record["config"]["verifier_image"])
+            self.assertEqual(record["config"]["supervisor_usage"], "included_subscription")
+            with self.assertRaisesRegex(SwarmError, "verifier_image"):
+                swarm.start({**spec, "objective": "different task"}, config, fixture=True, allow_subscription=True)
+        plan = remote_trial.plan(spec)
+        with self.assertRaisesRegex(SwarmError, "one attempt"):
+            remote_trial.check_supervisor_plan(plan, spec)
+        plan["tasks"][0]["max_attempts"] = 1
+        self.assertEqual(remote_trial.check_supervisor_plan(plan, spec), plan)
+
+    def test_cli_errors_use_known_categories_without_account_details(self):
+        result = ProcessResult(1, "", "The model is not supported. Account detail: synthetic-secret")
+        self.assertEqual(failure_reason(result), "model unavailable for this login")
+
+    def test_public_worker_accepts_only_a_complete_unambiguous_final_answer(self):
+        self.assertEqual(remote_trial.parse_answer("<think>First consider 125.</think>\n<final>140</final>"), "140")
+        self.assertEqual(remote_trial.parse_answer(r"\boxed{140}"), "140")
+        for invalid in ("<think>140", "The worker compared 139 and 140.", "140 or 142"):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(SwarmError, "unambiguous"):
+                remote_trial.parse_answer(invalid)
 
     def test_anonymous_discovery_gate_rejects_custom_manifests_and_untrusted_gateway_calls(self):
         prompt = discovery.PROPOSE + "\nLLM inference efficiency / cache.\n1. Published metadata."

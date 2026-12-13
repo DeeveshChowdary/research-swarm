@@ -11,7 +11,7 @@ from .config import capabilities
 from .gateways import adapter, gateway_token
 from .model import SwarmError, Unavailable, canonical, files, require
 from .runtime import Docker, _process, capture_files, unchanged, workspace, write_files
-from .supervisors import generate
+from .supervisors import failure_reason, generate
 
 
 class Agents:
@@ -30,7 +30,8 @@ class Agents:
         else:
             local = workspace(self.root, f"{label}-{stage}", {})
             result = generate(label, settings, self.docker, local, self.config["supervisor_network"], prompt)
-        require(result.code == 0, f"{label} {stage} exited with code {result.code}")
+        if result.code != 0:
+            raise SwarmError(f"{label} {stage} exited with code {result.code} ({failure_reason(result)})")
         try:
             response = result.stdout.strip()
             if response.startswith("```json\n") and response.endswith("\n```"):
@@ -52,6 +53,17 @@ class Agents:
             if objectives.matches(spec):
                 return objectives.plan(label)
             return demo.propose(label)
+        if self.config.get("supervisor_trial"):
+            template = remote_trial.plan(spec)
+            template["tasks"][0]["max_attempts"] = 1
+            return self._response(
+                label, "plan",
+                "Independently plan the fixed arithmetic task. Use the supplied task shape, including its exact "
+                "worker candidate, math capability, no dependencies and one attempt. In instruction, describe "
+                "what the worker should calculate and how to check it, without giving the expected answer. "
+                "Return only the plan object.",
+                {"objective": spec["objective"], "task_shape": template},
+            )
         return self._response(
             label, "plan",
             'Plan and delegate implementation. Return {"tasks": [...]} with task objects containing id, '
@@ -119,7 +131,8 @@ class Agents:
             elif gateway["kind"] == "aihorde" or (gateway["kind"] == "managed" and remote_trial.matches(spec)):
                 require(remote_trial.matches(spec) and len(task["outputs"]) == 1, "AI Horde trial instructions are fixed")
                 prompt = remote_trial.REVISION if feedback or task.get("revision") else remote_trial.TASK
-                value = remote_trial.answer(agent, prompt, lambda call: audit("gateway_call", call), gateway=gateway)
+                value = remote_trial.answer(agent, prompt, lambda call: audit("gateway_call", call), gateway=gateway,
+                                            supervisor_trial=self.config.get("supervisor_trial", False))
                 write_files(root, {task["outputs"][0]: remote_trial.artifact(value)})
             elif gateway["kind"] == "managed":
                 require(objectives.matches(spec) and len(task["outputs"]) == 1, "Managed workers support text objectives")

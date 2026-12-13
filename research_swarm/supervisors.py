@@ -58,11 +58,30 @@ def command_for(label: str, model: str) -> list[str]:
     ]
 
 
+def failure_reason(result) -> str:
+    """Keep supervisor errors useful without copying CLI output or account details into logs."""
+    output = "\n".join(line.lower() for line in (result.stdout + "\n" + result.stderr).splitlines()
+                       if not line.startswith("WARNING: proceeding, even though we could not create PATH aliases"))
+    for label, phrases in (
+        ("CLI flag or configuration rejected", ("unexpected argument", "unknown feature", "error parsing", "invalid config")),
+        ("model unavailable for this login", ("model is not supported", "model is not available", "does not exist", "model_not_found")),
+        ("included usage unavailable", ("usage limit", "rate limit", "insufficient_quota", "quota exceeded")),
+        ("session authentication rejected", ("401 unauthorized", "not logged in", "failed to refresh", "token expired")),
+        ("remote access forbidden", ("403 forbidden", "status 403")),
+        ("CLI local storage inaccessible", ("permission denied", "operation not permitted", "read-only file system")),
+        ("remote connection failed", ("connection refused", "failed to connect", "stream disconnected", "transport error",
+                                      "error sending request", "connection reset", "timed out")),
+    ):
+        if any(phrase in output for phrase in phrases):
+            return label
+    return "no recognized diagnostic"
+
+
 def generate(label: str, config: dict, docker: Docker, cwd: Path, network: str, prompt: str):
     command = command_for(label, config["model"])
     if config.get("auth", "api_key") == "session":
         require_auth(label, config, cwd)
-        return _process(command, cwd, session_env(), 180, stdin=prompt)
+        return _process(command, cwd, session_env(), 180, stdin=prompt, capture_stderr=True)
     token = os.environ.get(config["key_env"])
     require(bool(token), f"Set the credential environment variable {config['key_env']}")
     return docker.run(config["image"], command, cwd, 180, stdin=prompt, network=network,

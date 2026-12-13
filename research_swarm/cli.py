@@ -53,7 +53,9 @@ def main(argv: list[str] | None = None) -> int:
     algorithm.add_argument("--workers", type=int, choices=remote_trial.LIMITS, default=10)
     recorded = commands.add_parser("algorithm-evidence", help="Reverify attributable solutions from settled coding trials")
     recorded.add_argument("runs", nargs="+")
-    for command in (fixture, run, resume, serve, trial):
+    native = commands.add_parser("supervisor-trial", help="Run both CLI supervisors on one verified public math assignment")
+    native.add_argument("--codex-model", default="gpt-6.2-sol", help="Exact model available under your Codex login")
+    for command in (fixture, run, resume, serve, trial, native):
         command.add_argument("--allow-subscription", action="store_true",
                              help="Use included first-party CLI allowance. Confirm paid credits, overages and auto-reload are disabled.")
     commands.add_parser("discovery-trial", help="Retrieve literature and run the bounded research discovery acceptance")
@@ -64,7 +66,7 @@ def main(argv: list[str] | None = None) -> int:
 
     add_verify_parser(commands)
     args = parser.parse_args(argv)
-    if getattr(args, "allow_subscription", False) and args.allow_paid:
+    if getattr(args, "allow_subscription", False) and getattr(args, "allow_paid", False):
         parser.error("Choose either --allow-subscription or --allow-paid")
     store = None
     try:
@@ -92,7 +94,26 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         store = Store(args.state_dir)
         swarm = Orchestrator(store)
-        if args.command == "discovery-trial":
+        if args.command == "supervisor-trial":
+            from . import provider_pool
+            from .model import require
+
+            require(args.allow_subscription, "Confirm included allowance with --allow-subscription before starting this trial")
+            available = provider_pool.configuration(store, {"aihorde": remote_trial.GATEWAY}, public=True)
+            workers = [row for row in available["workers"] if store.available_model_slots(row)]
+            require(bool(workers), "The supervisor trial needs a currently benchmarked free math route")
+            reliability = store.reliability()
+            worker = max(workers, key=lambda row: reliability.get(row["id"], (0, 0, 0))[0])
+            config = {**available, "workers": [worker], "parallelism": 1, "supervisors": {
+                "claude": {"auth": "session", "model": "claude-sonnet-4-6"},
+                "codex": {"auth": "session", "model": args.codex_model},
+            }}
+            run_id = swarm.start(remote_trial.spec([worker], supervisor_trial=True), config,
+                                 fixture=True, allow_subscription=True)
+            print(canonical({"run": run_id, "event": "run_created"}), file=sys.stderr, flush=True)
+            swarm.resume(run_id, allow_subscription=True)
+            print(canonical(swarm.status(run_id)))
+        elif args.command == "discovery-trial":
             from . import managed
 
             providers = {"aihorde": remote_trial.GATEWAY, **{

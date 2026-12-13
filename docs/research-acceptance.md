@@ -1,5 +1,28 @@
 # Autonomous research acceptance
 
+## December 12, 2026 native supervisor trial
+
+**GO for genuine native supervision in the bounded workflow. NO-GO for unattended production use.** Both installed CLIs independently planned and reviewed the same live worker task. This test verified that the swarm stops a bad result. The free worker never produced a correct artifact to publish in this run, and the account-backed keys have yet to be verified across a dashboard restart.
+
+| Acceptance item | Status | Evidence |
+| --- | --- | --- |
+| Claude Code | PASS | Claude Code 2.1.72, first-party session, requested `claude-sonnet-4-6`. It independently planned direct enumeration of seven squares, then rejected the worker's answer and requested a correction. |
+| Codex | PASS | Codex CLI 0.172.0, ChatGPT session. The legacy `gpt-5.4` pin was rejected. The installed first-party model catalog listed `gpt-6.2-sol` as its default. The run recorded that replacement and reused Claude's checkpoint. Codex proposed a closed-form cross-check, approved Claude's plan, and independently rejected the result. |
+| Live worker delegation | PASS | The chosen plan delegated one arithmetic task to the benchmarked AI Horde route `Qwen/Qwen3.8-Flash-Next`. The same route served three attributed calls, including two bounded output-format retries. |
+| Scientific gate and replay | PASS | The worker submitted 91 for the sum of squares from one through seven. The exact verifier returned 140 and blocked publication. Both supervisors also returned explicit rejection and revision requests. Offline adjudication reproduced the exact rejection and counterexample. The earlier published discovery run still replays offline. |
+| Correct native-approved publication | PARTIAL | No verified result was published by this bounded native trial. The earlier live discovery report remains verified and used scripted supervision. |
+| Provider-key restart | PARTIAL | The five reconnected providers were visible on the older memory-only dashboard at port 8771. The Keychain-backed dashboard at port 8772 reported no saved keys. The older process was preserved for the operator. Separate dashboard processes restored a synthetic provider key from the real macOS Keychain. |
+
+Trial ID `348944db22564cbb`. The account owner explicitly authorized included subscription usage and confirmed that paid credits, overages, and auto-reload could not be charged. The run used first-party CLI sessions and one exact free remote worker. No paid fallback, model downloads, or second research experiment were used.
+
+All 114 automated tests passed, including Chrome and OpenHarness integration. Chrome also confirmed the actual trial's two native agents, included-allowance policy, and unpublished rejection.
+
+```sh
+python3 -m research_swarm supervisor-trial --allow-subscription
+```
+
+The command is limited to one public math artifact. Both native supervisors have isolated, tool-disabled sessions. A deterministic verifier evaluates the artifact, and both live supervisors review the result. A scientific rejection or supervisor objection prevents publication. The Openference key shared in chat was neither used nor saved. Openference still requires a streaming adapter and a plan or existing credit balance. [Openference free API requirements](https://www.openference.com/free-ai-api)
+
 ## December 12, 2026 blocker retest
 
 **NO-GO for unattended research.** The bounded discovery workflow now completes with real free hosted workers and publishes a source-grounded report. Genuine Claude Code and Codex supervision still requires authorization for included subscription usage and confirmation that paid usage cannot start.

@@ -78,8 +78,21 @@ class Orchestrator:
     def start(self, spec: dict, raw_config: dict, *, fixture: bool = False, allow_paid: bool = False,
               allow_subscription: bool = False, public_discovery: bool = False) -> str:
         spec = validate_spec(spec)
-        config = load_config(raw_config, fixture=fixture, allow_paid=allow_paid, allow_subscription=allow_subscription)
+        workers = raw_config.get("workers", [])
+        supervisor_trial = (fixture and allow_subscription and not allow_paid and isinstance(workers, list)
+                            and len(workers) == 1 and isinstance(workers[0], dict) and "id" in workers[0]
+                            and set(raw_config.get("supervisors", {})) == set(SUPERVISORS)
+                            and spec == validate_spec(remote_trial.spec(workers, supervisor_trial=True)))
+        config = load_config(raw_config, fixture=fixture, allow_paid=allow_paid, allow_subscription=allow_subscription,
+                             supervisor_trial=supervisor_trial)
         config["verification_protocol"] = 1
+        if supervisor_trial:
+            require(len(config["gateways"]) == len(config["workers"]) == 1
+                    and config["workers"][0].get("gateway") in config["gateways"]
+                    and config["workers"][0]["capabilities"] == ["math"]
+                    and all(gateway["kind"] in ("aihorde", "managed")
+                    for gateway in config["gateways"].values()), "The supervisor trial needs one hosted public math route")
+            config["supervisor_trial"] = True
         if config["supervisors"]:
             config["supervisor_usage"] = "included_subscription" if allow_subscription else "paid_authorized"
         if public_discovery:
@@ -89,7 +102,7 @@ class Orchestrator:
         require(not config["omniroute"], "Legacy OmniRoute combos are not safe for exact attribution. Migrate to gateways.")
         if any(gateway["kind"] == "aihorde" for gateway in config["gateways"].values()):
             require((remote_trial.matches(spec) or algorithm_trial.matches(spec) or public_discovery)
-                    and not config["supervisors"] and not spec["checks"],
+                    and (not config["supervisors"] or supervisor_trial) and not spec["checks"],
                     "Anonymous AI Horde is reserved for the fixed public data trial")
         for agent in config["supervisors"].values():
             if "image" in agent:
@@ -153,6 +166,8 @@ class Orchestrator:
 
         def checked(plan: dict) -> dict:
             proposal = validate_plan(plan, spec, capabilities(config), {worker["id"] for worker in config["workers"]})
+            if config.get("supervisor_trial"):
+                return remote_trial.check_supervisor_plan(proposal, task_brief)
             return experiment.check_plan(task_brief, proposal)
 
         plans = {
@@ -174,7 +189,7 @@ class Orchestrator:
                 self.store.event(run, "supervisor_disagreement", {
                     "stage": "plan", "author": author, "reviewer": reviewer, "reason": review["reason"],
                 })
-                if author in config["supervisors"]:
+                if author in config["supervisors"] and not config.get("supervisor_trial"):
                     replacement = self._stage(run, f"plan-revision:{author}", lambda: checked(agents.plan(
                         author, task_brief, {"proposal": proposed, "peer_plan": plans[reviewer], "feedback": review},
                     )), actor=self._supervisor_identity(config, author))
@@ -221,7 +236,8 @@ class Orchestrator:
     def _supervised_result(self, run, root, agents, brief, spec, plan, config, outputs) -> None:
         tasks = {task["id"] for task in plan["tasks"]}
         notes = None
-        for iteration in range(2):
+        rounds = 1 if config.get("supervisor_trial") else 2
+        for iteration in range(rounds):
             suffix = f":{iteration}"
             phase = "verify" + str(iteration)
             receipt = self._stage(run, "verify-round" + suffix, lambda: self._verify(
@@ -253,7 +269,7 @@ class Orchestrator:
                     })
                 self._publish(run, root, spec, outputs, receipt, reviews)
                 return
-            if iteration == 0:
+            if iteration == 0 and rounds > 1:
                 self.store.event(run, "supervisor_disagreement", {
                     "stage": "result", "verification_passed": passed, "reviews": reviews,
                 })
@@ -326,6 +342,10 @@ class Orchestrator:
                     cutoff = revision["attempt_cutoffs"][task_id] if revision else 0
                     failures = [attempt for attempt in prior_failures if attempt["number"] > cutoff]
                     budget = task.get("max_attempts", 3) + int(bool(revision) and algorithm_trial.matches(spec))
+                    if config.get("supervisor_trial") and failures and all(
+                        attempt["error"] == remote_trial.INVALID_ANSWER for attempt in failures
+                    ):
+                        budget += 2
                     if len(failures) >= budget:
                         exhausted.append(task_id)
                         continue

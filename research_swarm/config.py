@@ -75,7 +75,8 @@ def _gateways(raw: dict) -> dict:
     return result
 
 
-def load_config(raw: dict, *, fixture: bool, allow_paid: bool, allow_subscription: bool = False) -> dict:
+def load_config(raw: dict, *, fixture: bool, allow_paid: bool, allow_subscription: bool = False,
+                supervisor_trial: bool = False) -> dict:
     object_fields(
         raw, set(), {"workers", "supervisors", "primary", "parallelism", "omniroute", "verifier_image",
                      "supervisor_network", "gateways", "primary_gateway", "cross_gateway_failover", "inference_mode"},
@@ -203,7 +204,7 @@ def load_config(raw: dict, *, fixture: bool, allow_paid: bool, allow_subscriptio
         require(routes <= set(free_routes), "Every enabled worker route must be explicitly allowlisted as free")
 
     verifier_image = raw.get("verifier_image")
-    if verifier_image is not None or supervisors or routes or any(
+    if verifier_image is not None or (supervisors and not supervisor_trial) or routes or any(
         gateway["kind"] not in ("aihorde", "managed") for gateway in gateways.values()
     ) or not fixture:
         string(verifier_image, "verifier_image")

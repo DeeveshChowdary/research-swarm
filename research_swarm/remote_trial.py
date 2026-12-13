@@ -17,6 +17,8 @@ OBJECTIVE = "Independently calculate the sum of the squares of the integers from
 TASK = OBJECTIVE + " Reply with the integer only."
 REVISION = "Recalculate 1² + 2² + 3² + 4² + 5² + 6² + 7². Reply with the final integer only."
 PUBLIC_PROMPTS = tuple([{"role": "user", "content": prompt}] for prompt in (BENCHMARK, TASK, REVISION))
+SUPERVISOR_TOKENS = 256
+INVALID_ANSWER = "Expected one unambiguous integer answer in the completion"
 EXPRESSION = "+".join(f"{value}^2" for value in range(1, 8))
 SLOTS = "public-trial-slots.json"
 PREFERRED = ("koboldcpp/Llama-3.2-3B-Instruct", "koboldcpp/Qwen2.5-1.5B-Instruct",
@@ -50,8 +52,9 @@ def configuration(rows: dict, limit: int) -> dict:
     return {"inference_mode": "remote_only", "workers": workers, "gateways": {"aihorde": GATEWAY}, "parallelism": limit}
 
 
-def spec(workers: list[dict]) -> dict:
-    require(2 <= len(workers) <= 32, "The public trial needs at least two benchmarked models")
+def spec(workers: list[dict], *, supervisor_trial: bool = False) -> dict:
+    require(len(workers) == 1 if supervisor_trial else 2 <= len(workers) <= 32,
+            "Use one benchmarked model for supervision acceptance or two or more for the public math trial")
     slots = {f"answer-{index}.json": worker["id"] for index, worker in enumerate(workers, 1)}
     return {"objective": OBJECTIVE, "inputs": {SLOTS: canonical(slots)}, "outputs": list(slots), "checks": [],
             "scientific_checks": [{"id": Path(name).stem, "kind": "artifact", "artifact_kind": "identity",
@@ -62,6 +65,16 @@ def matches(brief: dict) -> bool:
     return brief["objective"] == OBJECTIVE and SLOTS in brief["inputs"]
 
 
+def check_supervisor_plan(proposal, brief):
+    task, = proposal["tasks"]
+    slots = json.loads(brief["inputs"][SLOTS])
+    require(task.get("executor", "worker") == "worker" and not task["depends_on"]
+            and task["capability"] == "math" and task.get("max_attempts") == 1
+            and task.get("worker_candidates") == list(slots.values()),
+            "Supervisor acceptance must delegate one attempt to the pinned remote math worker")
+    return proposal
+
+
 def plan(brief: dict) -> dict:
     slots = json.loads(brief["inputs"][SLOTS])
     return {"tasks": [{"id": Path(name).stem, "instruction": TASK, "outputs": [name], "depends_on": [],
@@ -69,14 +82,28 @@ def plan(brief: dict) -> dict:
                       for name, worker in slots.items()]}
 
 
-def answer(worker: dict, prompt: str, audit, *, gateway=GATEWAY) -> str:
+def answer(worker: dict, prompt: str, audit, *, gateway=GATEWAY, supervisor_trial=False) -> str:
+    tokens = (SUPERVISOR_TOKENS if supervisor_trial else 32) if gateway["kind"] == "aihorde" else 512
     response = adapter(gateway).chat(worker, {"messages": [{"role": "user", "content": prompt}],
-                                            "temperature": 0, "max_tokens": 32 if gateway["kind"] == "aihorde" else 512}, audit)
+                                            "temperature": 0, "max_tokens": tokens}, audit)
     choice = response["choices"][0]
     text = choice.get("message", {}).get("content") if isinstance(choice, dict) else None
-    match = re.fullmatch(r"(?:(?:[0-9]{1,4} *\+ *){1,12}[0-9]{1,4} *= *|(?:the (?:sum|answer) is) )?"
-                         r"([0-9]{1,8})\.?", text.strip(), re.I) if isinstance(text, str) else None
-    require(match is not None, "Expected one unambiguous integer answer in the completion")
+    return parse_answer(text)
+
+
+def parse_answer(text: str | None) -> str:
+    if isinstance(text, str):
+        text = text.strip()
+        # Some exact remote models include their reasoning in the content field.
+        # Check only the complete final answer after a closed wrapper.
+        text = re.sub(r"^<(think|analysis)>.*?</\1>\s*", "", text, count=1, flags=re.I | re.S)
+        wrapper = re.fullmatch(r"(?:<final>(.*?)</final>|\*\*(.+?)\*\*|\\boxed\{(.+?)\}|\x60\x60\x60(?:text)?\s+(.+?)\s*\x60\x60\x60)",
+                               text, re.I | re.S)
+        if wrapper:
+            text = next(group for group in wrapper.groups() if group is not None).strip()
+    match = re.fullmatch(r"(?:(?:[0-9]{1,4} *\+ *){1,12}[0-9]{1,4} *= *|(?:the (?:sum|answer) is |final answer:\s*))?"
+                         r"([0-9]{1,8})\.?", text, re.I) if isinstance(text, str) else None
+    require(match is not None, INVALID_ANSWER)
     return str(int(match[1]))
 
 

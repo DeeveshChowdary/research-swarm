@@ -273,6 +273,289 @@
     }
   },
   "inference_mode": "remote_only",
+  "native_supervisor_trial": {
+    "account_owner_attested_no_paid_overages": true,
+    "automated_tests_passed": 114,
+    "browser_observed_native_rejection": true,
+    "connected_provider_keys": {
+      "keychain_count": 0,
+      "old_memory_only_count": 5,
+      "production_restart": "pending reconnection",
+      "synthetic_dashboard_process_restart": "passed"
+    },
+    "counterexample": {
+      "code": "math.counterexample",
+      "description": "At this point the sides evaluate to 140 and 91",
+      "expected": "140",
+      "id": "cx-1",
+      "input": {},
+      "observed": "91",
+      "origin": "exact_evaluation",
+      "shrunk": false
+    },
+    "execution": "live",
+    "executions": [
+      {
+        "event": "stage_started",
+        "identity": {
+          "attribution": "requested-cli-model",
+          "auth": "session",
+          "model": "claude-sonnet-4-6",
+          "provider": "anthropic"
+        },
+        "name": "plan:claude",
+        "seq": 806,
+        "time": 1797130733.649051
+      },
+      {
+        "event": "stage_started",
+        "identity": {
+          "attribution": "requested-cli-model",
+          "auth": "session",
+          "model": "gpt-5.4",
+          "provider": "openai"
+        },
+        "name": "plan:codex",
+        "seq": 808,
+        "time": 1797130739.72284
+      },
+      {
+        "error": "codex plan exited with code 1",
+        "event": "stage_failed",
+        "name": "plan:codex",
+        "seq": 809,
+        "time": 1797130743.0888588
+      },
+      {
+        "event": "stage_started",
+        "identity": {
+          "attribution": "requested-cli-model",
+          "auth": "session",
+          "model": "gpt-5.4",
+          "provider": "openai"
+        },
+        "name": "plan:codex",
+        "seq": 812,
+        "time": 1797130784.218706
+      },
+      {
+        "error": "codex plan exited with code 1 (model unavailable for this login)",
+        "event": "stage_failed",
+        "name": "plan:codex",
+        "seq": 813,
+        "time": 1797130787.467343
+      },
+      {
+        "event": "supervisor_model_repin",
+        "label": "codex",
+        "previous": "gpt-5.4",
+        "reason": "Configured model was rejected. The installed first-party Codex model catalog marked the replacement as default.",
+        "replacement": "gpt-6.2-sol",
+        "seq": 815,
+        "time": 1797130854.730485
+      },
+      {
+        "event": "stage_started",
+        "identity": {
+          "attribution": "requested-cli-model",
+          "auth": "session",
+          "model": "gpt-6.2-sol",
+          "provider": "openai"
+        },
+        "name": "plan:codex",
+        "seq": 817,
+        "time": 1797130856.343591
+      },
+      {
+        "event": "stage_started",
+        "identity": {
+          "attribution": "requested-cli-model",
+          "auth": "session",
+          "model": "gpt-6.2-sol",
+          "provider": "openai"
+        },
+        "name": "plan-review:codex",
+        "seq": 820,
+        "time": 1797130862.814765
+      },
+      {
+        "event": "stage_started",
+        "identity": {
+          "attribution": "requested-cli-model",
+          "auth": "session",
+          "model": "claude-sonnet-4-6",
+          "provider": "anthropic"
+        },
+        "name": "review-round:claude:0",
+        "seq": 843,
+        "time": 1797130986.102674
+      },
+      {
+        "event": "stage_started",
+        "identity": {
+          "attribution": "requested-cli-model",
+          "auth": "session",
+          "model": "gpt-6.2-sol",
+          "provider": "openai"
+        },
+        "name": "review-round:codex:0",
+        "seq": 845,
+        "time": 1797130994.635995
+      }
+    ],
+    "native": {
+      "claude": {
+        "auth": "session",
+        "plan": {
+          "tasks": [
+            {
+              "capability": "math",
+              "depends_on": [],
+              "id": "answer-1",
+              "instruction": "Independently calculate the sum of the squares of the integers from 1 through 7. For each integer n from 1 to 7, compute n*n, then add all seven results together. Verify your answer by confirming you have exactly seven squared terms and that your addition is correct. Reply with the integer only.",
+              "max_attempts": 1,
+              "outputs": [
+                "answer-1.json"
+              ],
+              "worker_candidates": [
+                "horde-276391609515e842"
+              ]
+            }
+          ]
+        },
+        "result_review": {
+          "approve": false,
+          "reason": "The submitted answer of 91 is mathematically incorrect. The correct sum of squares of integers 1 through 7 is: 1\u00b2+2\u00b2+3\u00b2+4\u00b2+5\u00b2+6\u00b2+7\u00b2 = 1+4+9+16+25+36+49 = 140. The verifier independently confirmed this discrepancy, flagging it as a counterexample where the expected value is 140 and the observed value is 91. The artifact answer-1.json encodes rhs=91, which is wrong. The verification phase correctly rejected this result with tests_failed=1 and tests_passed=0. No checks passed and assurance is 'none'.",
+          "revisions": {
+            "answer-1": "Recalculate the sum of squares from 1 to 7. Compute each term: 1*1=1, 2*2=4, 3*3=9, 4*4=16, 5*5=25, 6*6=36, 7*7=49. Sum all seven terms: 1+4+9+16+25+36+49=140. The correct answer is 140, not 91. Update answer-1.json so that rhs is 140."
+          }
+        },
+        "version": "2.1.72"
+      },
+      "codex": {
+        "auth": "session",
+        "plan": {
+          "tasks": [
+            {
+              "capability": "math",
+              "depends_on": [],
+              "id": "answer-1",
+              "instruction": "Square each integer from 1 through 7 inclusive and add the seven squares. Check the total independently using the sum-of-squares formula n(n+1)(2n+1)/6 with n = 7. Reply with the integer only.",
+              "max_attempts": 1,
+              "outputs": [
+                "answer-1.json"
+              ],
+              "worker_candidates": [
+                "horde-276391609515e842"
+              ]
+            }
+          ]
+        },
+        "result_review": {
+          "approve": false,
+          "reason": "The artifact includes all seven squared terms, but its right-hand side is 91. Independent addition gives 1 + 4 + 9 + 16 + 25 + 36 + 49 = 140. This confirms the reported counterexample and the verifier\u2019s rejection. The verification record reports one failed test and provides no detailed check entries. No separate peer feedback was supplied.",
+          "revisions": {
+            "answer-1": "Set the rhs in answer-1.json to \"140\", retain all seven squared terms, and rerun the artifact check to confirm it passes."
+          }
+        },
+        "version": "0.172.0"
+      }
+    },
+    "native_supervision": "passed",
+    "offline_rejection_reproduced": true,
+    "overall_unattended_readiness": "NO-GO",
+    "peer_plan_review": {
+      "approve": true,
+      "reason": "An independent calculation confirms that the seven squared terms sum to 140 (1 + 4 + 9 + 16 + 25 + 36 + 49). The plan covers the calculation and verification, names the required answer-1.json artifact, and assigns the worker listed for that artifact in public-trial-slots.json. No completed answer artifact, artifact-check result, or peer feedback was supplied, so this approval applies to the plan."
+    },
+    "plan_selection": {
+      "author": "claude",
+      "reviewer": "codex",
+      "tasks": [
+        {
+          "capability": "math",
+          "depends_on": [],
+          "id": "answer-1",
+          "instruction": "Independently calculate the sum of the squares of the integers from 1 through 7. For each integer n from 1 to 7, compute n*n, then add all seven results together. Verify your answer by confirming you have exactly seven squared terms and that your addition is correct. Reply with the integer only.",
+          "max_attempts": 1,
+          "outputs": [
+            "answer-1.json"
+          ],
+          "worker_candidates": [
+            "horde-276391609515e842"
+          ]
+        }
+      ]
+    },
+    "policy": "included_subscription",
+    "published": false,
+    "replayed_report_sha256": "dc8112bb722643632a44a28d57e748ca23eb35bde57e71815b4929f23d010696",
+    "run_id": "348944db22564cbb",
+    "run_outcome": "incorrect result rejected",
+    "scientific_decision": {
+      "assurance": "none",
+      "counterexamples": 1,
+      "id": "348944db22564cbb-verify0",
+      "phase": "verify0",
+      "scope": "declared-contracts",
+      "sha256": "eb1d3c00e83eeb34152179fd363326333819574624c75ee127d6042ff9b551c0",
+      "status": "rejected",
+      "tests_failed": 1,
+      "tests_passed": 0
+    },
+    "worker_attempts": [
+      {
+        "error": "Expected one unambiguous integer answer in the completion",
+        "identity": {
+          "gateway": "aihorde",
+          "model": "Qwen/Qwen3.8-Flash-Next",
+          "provider": "aihorde",
+          "route": "Qwen/Qwen3.8-Flash-Next"
+        },
+        "number": 1,
+        "status": "failed",
+        "task": "answer-1"
+      },
+      {
+        "error": "Expected one unambiguous integer answer in the completion",
+        "identity": {
+          "gateway": "aihorde",
+          "model": "Qwen/Qwen3.8-Flash-Next",
+          "provider": "aihorde",
+          "route": "Qwen/Qwen3.8-Flash-Next"
+        },
+        "number": 2,
+        "status": "failed",
+        "task": "answer-1"
+      },
+      {
+        "error": null,
+        "identity": {
+          "gateway": "aihorde",
+          "model": "Qwen/Qwen3.8-Flash-Next",
+          "provider": "aihorde",
+          "route": "Qwen/Qwen3.8-Flash-Next"
+        },
+        "number": 3,
+        "status": "passed",
+        "task": "answer-1"
+      }
+    ],
+    "worker_metrics": {
+      "calls": 3,
+      "elapsed_seconds": 268.74,
+      "failed_calls": 0,
+      "models": [
+        "Qwen/Qwen3.8-Flash-Next"
+      ],
+      "peak_verified_api_concurrency": 1,
+      "providers": [
+        "aihorde"
+      ],
+      "reported_tokens": 348,
+      "retries": 2
+    }
+  },
   "paid_fallback": false,
   "recovery": {
     "attempts": [
